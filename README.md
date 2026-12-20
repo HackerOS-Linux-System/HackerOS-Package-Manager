@@ -4,6 +4,22 @@ HPM is the community package manager for HackerOS. It installs, builds, sandboxe
 and manages packages entirely in **your own home directory** — no root required
 for day-to-day use.
 
+## What's new
+
+- **Hooks are Wren-only.** `hooks/<name>.wren` is the single supported hook
+  format — shell, Ruby, Python and Hacker Lang hooks are gone on purpose (a
+  package that ships one is rejected with a clear error, never silently
+  skipped). The Wren VM is embedded in hpm, so hooks need no interpreter on the
+  user's machine. See [Hooks](#hooks).
+- **Static native layer.** squashfs (write, read, FUSE mount), tar/zip
+  extraction and the Wren runtime are linked into the `hpm` binary statically
+  from the distro `-dev` packages (`libsquashfs`, `libsquashfuse`, `libfuse3`,
+  `libarchive`, zstd, lz4, xz, zlib, lzo). `mksquashfs`, `squashfuse`,
+  `fusermount -u`, `tar` and `unzip` are no longer called. See
+  [Building from source](#building-from-source).
+- `satisfies("2.0.0", "=2.0.0")` now works (the `=` operator was documented but
+  not implemented).
+
 ## What's new in 0.9
 
 - **No more root.** Packages install to `~/.hackeros/hpm/store/`, wrappers to
@@ -196,8 +212,38 @@ service on first install), declare it explicitly and narrowly:
 -> hooks_network => true
 ```
 
-Supported hook interpreters, by extension: `.hl` (Hacker Lang), `.py`, `.rb`,
-`.sh`.
+### Writing hooks (Wren only)
+
+A hook is a [Wren](https://wren.io) script: `hooks/pre-install.wren`,
+`hooks/post-install.wren`, `hooks/pre-remove.wren`, `hooks/post-remove.wren`,
+`hooks/post-update.wren`. Extra `hooks/<name>.wren` files are helper modules you
+can `import "<name>" for Thing`. Nothing else is available: no shell, no
+Ruby/Python/Hacker Lang, no `io`/`os` modules, no `Meta.eval`. Packages with
+hooks in another language fail `hpm build`, `hpm dev` and `hpm install`.
+
+```wren
+import "hpm" for Hpm
+
+Hpm.log("installing %(Hpm.pkgName) %(Hpm.pkgVersion)")
+if (Hpm.oldVersion != null) Hpm.log("upgrading from %(Hpm.oldVersion)")
+
+var share = Hpm.join(Hpm.home, ".local/share/applications")
+if (Hpm.isDir(share) && Hpm.which("update-desktop-database") != null) {
+  Hpm.exec("update-desktop-database", [share])
+}
+```
+
+The `Hpm` class: `pkgName pkgVersion oldVersion storePath hookType hasNetwork
+home arch env(n) now sleep(ms)` · `log warn fail exit` · `exists isFile isDir
+isLink size read write append mkdir remove removeAll copy move symlink chmod
+list realpath which join` · `exec capture run` (argv lists only). Full
+reference and the sandbox rules: [`native/README.md`](native/README.md).
+
+Hooks run in the sandbox of the table above; on top of that the host checks
+every path against the hook's allowed roots (package dir, `/tmp`, the manifest's
+`sandbox.filesystem`; read-only `/usr /lib /etc /bin /sbin`), so even a kernel
+without Landlock cannot be used to write elsewhere. `Hpm.exec` refuses shells,
+script interpreters and `#!` scripts.
 
 ## Package format
 
@@ -205,7 +251,7 @@ Supported hook interpreters, by extension: `.hl` (Hacker Lang), `.py`, `.rb`,
 info.hk          Manifest: name, version, bins, deps, conflicts, sandbox, tags
 build.toml        Build/download instructions (optional — see BuildConfig)
 contents/         Pre-built files (skip build.toml if you ship these directly)
-hooks/            pre-install / post-install / pre-remove / post-remove / post-update
+hooks/            Wren only: pre-install / post-install / pre-remove / post-remove / post-update .wren
 info.hk.sig       GPG signature (optional)
 ```
 
@@ -221,7 +267,30 @@ info.hk.sig       GPG signature (optional)
 - `.hpm` archives fetched via `--release` are checksum-verified when a
   `.sha256` asset is published alongside them, and can be GPG-signed.
 
+## Building from source
+
+```sh
+# static native layer needs the -dev packages (their .a files are merged into libhpm_native.a)
+sudo apt install build-essential pkg-config libsquashfs-dev libsquashfuse-dev libfuse3-dev \
+  libarchive-dev libzstd-dev liblz4-dev liblzma-dev zlib1g-dev liblzo2-dev libbz2-dev \
+  nettle-dev libacl1-dev libattr1-dev libgpg-error-dev libgpgme-dev libseccomp-dev libssl-dev libsqlite3-dev
+make -C native          # → native/build/libhpm_native.a
+make -C native check    # self-tests (cross-checks images with unsquashfs when installed)
+bit build               # runs the native step first (Bit.hk [build] native)
+```
+
+Runtime needs only what cannot be static: `git` and `curl` (still external),
+and — only to *mount* compressed packages — `/dev/fuse` plus the system's
+`fusermount3` (libfuse calls it). Without FUSE hpm extracts the image into the
+version directory instead (slower, more disk, but everything works).
+Compression: zstd by default; `HPM_SQUASH_COMP=xz|gzip`, `HPM_SQUASH_LEVEL=<n>`.
+lz4 images can be read but not written (libsquashfs 1.2.0 emits non-standard
+lz4 metadata blocks).
+
 ## Known limitations (being worked on)
+
+- `git` and `curl` are still external programs (static libgit2/libcurl+TLS were
+  out of scope for this change).
 
 - No full dependency SAT solver yet — conflicts are checked, but hpm won't
   automatically pick alternate versions to resolve them.
