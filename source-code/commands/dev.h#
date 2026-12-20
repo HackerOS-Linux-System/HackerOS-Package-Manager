@@ -1,6 +1,8 @@
 mod error
 mod manifest
 mod hooks
+mod native
+mod squash
 mod utils
 mod sandbox
 mod repo
@@ -83,13 +85,17 @@ fn dev_local(path_arg: string, rest: [string]) -> error::HpmResult<bool> is
         end
     end
 
-    let warnings: [string] = hooks::validate_hooks(dir)
-    if array_len(warnings) == 0 is
-        write("  " + fmt::red("✔") + " No hook validation warnings")
+    let hook_msgs: [string] = hooks::validate_hooks(dir)
+    if array_len(hook_msgs) == 0 is
+        write("  " + fmt::red("✔") + " Hooks OK (Wren-only, syntax checked)")
     else is
-        write("  ⚠ Hook validation warnings:")
+        write("  ⚠ Hook validation:")
         let mut wi: int = 0
-        while wi < array_len(warnings) is write("      - " + warnings[wi]) wi += 1 end
+        while wi < array_len(hook_msgs) is write("      - " + hook_msgs[wi]) wi += 1 end
+    end
+    if hooks::has_errors(hook_msgs) is
+        return error::HpmResult::Err(error::HpmError::InvalidArg(
+            "hooks/ contains errors (see above). HPM hooks are Wren-only: hooks/<name>.wren."))
     end
 
     let contents_dir: string = dir + "/contents"
@@ -198,9 +204,11 @@ end
 fn check_environment() -> error::HpmResult<bool> is
     write("→ Checking hpm development environment...\n")
 
-    let cmds: [string] = ["git", "tar", "hl", "zstd", "gpg", "bpftrace", "valac", "meson", "cargo"]
-    let descs: [string] = ["Git", "tar", "Hacker Lang (hl)", "zstd", "GPG", "bpftrace (eBPF tracing)", "Vala compiler", "Meson build system", "Rust/Cargo"]
-    let required: [bool] = [true, true, false, false, false, false, false, false, false]
+    ;; Zewnętrzne narzędzia, które hpm nadal woła (git/curl). squashfs, tar/zip i
+    ;; hooki Wren są WBUDOWANE (statycznie zlinkowane) — nie wymagają niczego z systemu.
+    let cmds: [string] = ["git", "curl", "gpg", "fusermount3", "bpftrace", "valac", "meson", "cargo"]
+    let descs: [string] = ["Git", "curl", "GPG", "fusermount3 (FUSE mounts of compressed packages)", "bpftrace (eBPF tracing)", "Vala compiler", "Meson build system", "Rust/Cargo"]
+    let required: [bool] = [true, true, false, false, false, false, false, false]
 
     let mut all_ok: bool = true
     let mut i: int = 0
@@ -217,6 +225,16 @@ fn check_environment() -> error::HpmResult<bool> is
         i += 1
     end
 
+    write("")
+    write(fmt::bold("Built in (statically linked, nothing to install):"))
+    write("  " + fmt::red("✔") + " " + pad("squashfs (libsquashfs/libsquashfuse)", 35) + " " + fmt::dim("pack · extract · FUSE mount"))
+    write("  " + fmt::red("✔") + " " + pad("tar / zip (libarchive)", 35) + " " + fmt::dim("gz bz2 xz zst lz4"))
+    write("  " + fmt::red("✔") + " " + pad("Wren hook runtime", 35) + " " + fmt::dim("the only hook language"))
+    if fs::exists("/dev/fuse") is
+        write("  " + fmt::red("✔") + " " + pad("/dev/fuse", 35) + " " + fmt::dim("compressed packages are mounted"))
+    else is
+        write("  ○ " + pad("/dev/fuse", 35) + " " + fmt::dim("missing — compressed packages are extracted instead"))
+    end
     write("")
     write(fmt::bold("Kernel features:"))
     check_kf("User namespaces", "/proc/sys/user/max_user_namespaces", "0")
@@ -311,11 +329,14 @@ fn run_tests(full: bool) -> error::HpmResult<bool> is
     s = run_one(s, "compute-hash", test_compute_hash(root))
     s = run_one(s, "state-conflict", test_state_conflict())
     s = run_one(s, "wrapper-names-persist", test_wrapper_names())
-    s = run_one(s, "hooks-validate-hl", test_hooks_validate_hl(root))
-    s = run_one(s, "hooks-hl-syntax", test_hooks_hl_syntax(root))
+    s = run_one(s, "hooks-reject-non-wren", test_hooks_reject_non_wren(root))
+    s = run_one(s, "hooks-wren-syntax", test_hooks_wren_syntax(root))
     s = run_one(s, "hooks-pre-install", test_hooks_pre_install(root))
     s = run_one(s, "hooks-post-install", test_hooks_post_install(root))
     s = run_one(s, "hooks-fail-blocks-install", test_hooks_fail_blocks(root))
+    s = run_one(s, "hooks-sandbox-blocks-escape", test_hooks_sandbox_escape(root))
+    s = run_one(s, "squashfs-roundtrip", test_squashfs_roundtrip(root))
+    s = run_one(s, "squashfs-package-lifecycle", test_squash_lifecycle(root))
     s = run_one(s, "diff-manifests", test_diff_manifests(root))
     s = run_one(s, "arch-check", test_arch_check())
     s = run_one(s, "tag-grouping", test_tag_grouping())
@@ -450,32 +471,28 @@ fn test_wrapper_names() -> string is
     return ""
 end
 
-fn test_hooks_validate_hl(root: string) -> string is
-    let dir: string = root + "/hooks-validate-test"
+fn test_hooks_reject_non_wren(root: string) -> string is
+    let dir: string = root + "/hooks-reject-test"
     utils::mkdir_all(dir + "/hooks")
-    fs::write(dir + "/hooks/post-install.hl", "~> done")
-    let warnings: [string] = hooks::validate_hooks(dir)
-    let mut found: bool = false
-    let mut i: int = 0
-    while i < array_len(warnings) is if string_contains(warnings[i], "shebang") is found = true end i += 1 end
-    if !found is return "should warn about missing shebang" end
-    return ""
+    fs::write(dir + "/hooks/post-install.sh", "#!/bin/sh\necho nope\n")
+    fs::write(dir + "/hooks/pre-install.rb", "puts 'nope'\n")
+    let msgs: [string] = hooks::validate_hooks(dir)
+    if !hooks::has_errors(msgs) is return "validate_hooks must report an error for .sh/.rb hooks" end
+    let ctx: hooks::HookContext = hooks::HookContext { pkg_name: "rej", pkg_version: "1.0.0", store_path: root + "/store", old_version: "" }
+    let r: error::HpmResult<bool> = hooks::run_hook(dir, hooks::HookKind::PostInstall, ctx, manifest::default_manifest("rej"))
+    match r is
+        HpmResult::Err(_) => return ""
+        HpmResult::Ok(_)  => return "a .sh hook must be refused, not silently skipped or run"
+    end
 end
 
-fn test_hooks_hl_syntax(root: string) -> string is
-    let dir: string = root + "/hooks-hl-syntax-test"
+fn test_hooks_wren_syntax(root: string) -> string is
+    let dir: string = root + "/hooks-syntax-test"
     utils::mkdir_all(dir + "/hooks")
-    let content: string = "#!/usr/bin/env hl\nusing <gen 2>\n\n~> Installing\n"
-    fs::write(dir + "/hooks/pre-install.hl", content)
-    utils::make_executable(dir + "/hooks/pre-install.hl")
-    if !string_starts_with(content, "#!/usr/bin/env hl") is return "hook should have hl shebang" end
-    if !string_contains(content, "using <gen 2>") is return "hook should declare gen 2" end
-    let warnings: [string] = hooks::validate_hooks(dir)
-    let mut i: int = 0
-    while i < array_len(warnings) is
-        if string_contains(warnings[i], "shebang") is return "valid .hl hook should not warn about shebang" end
-        i += 1
-    end
+    fs::write(dir + "/hooks/pre-install.wren", "import \"hpm\" for Hpm\nHpm.log(\"hello\")\n")
+    if hooks::has_errors(hooks::validate_hooks(dir)) is return "a valid Wren hook must pass validation" end
+    fs::write(dir + "/hooks/pre-install.wren", "var = = 1\n")
+    if !hooks::has_errors(hooks::validate_hooks(dir)) is return "a Wren syntax error must be reported at validation time" end
     return ""
 end
 
@@ -483,21 +500,24 @@ fn test_hooks_pre_install(root: string) -> string is
     let dir: string = root + "/hooks-pre-test"
     let sentinel: string = root + "/hook-ran"
     utils::mkdir_all(dir + "/hooks")
-    fs::write(dir + "/hooks/pre-install.hl", "#!/bin/sh\ntouch " + sentinel + "\n")
-    utils::make_executable(dir + "/hooks/pre-install.hl")
+    fs::write(dir + "/hooks/pre-install.wren", "import \"hpm\" for Hpm\nHpm.write(\"" + sentinel + "\", Hpm.pkgName)\n")
     let ctx: hooks::HookContext = hooks::HookContext { pkg_name: "test-hook", pkg_version: "1.0.0", store_path: root + "/store", old_version: "" }
     let r: error::HpmResult<bool> = hooks::run_hook(dir, hooks::HookKind::PreInstall, ctx, manifest::default_manifest("test-hook"))
     match r is
-        HpmResult::Ok(ran) => is if !ran is return "hook should have run" end return "" end
-        HpmResult::Err(e)  => return "hook failed: " + error::message(e)
+        HpmResult::Ok(ran) => is
+            if !ran is return "hook should have run" end
+            if !fs::exists(sentinel) is return "hook ran but did not write the sentinel file" end
+            if string_trim(fs::read(sentinel)) != "test-hook" is return "Hpm.pkgName was not passed to the hook" end
+            return ""
+        end
+        HpmResult::Err(e) => return "hook failed: " + error::message(e)
     end
 end
 
 fn test_hooks_post_install(root: string) -> string is
     let dir: string = root + "/hooks-post-test"
     utils::mkdir_all(dir + "/hooks")
-    fs::write(dir + "/hooks/post-install.hl", "#!/bin/sh\necho post-install hook ran\n")
-    utils::make_executable(dir + "/hooks/post-install.hl")
+    fs::write(dir + "/hooks/post-install.wren", "import \"hpm\" for Hpm\nHpm.log(\"post-install hook ran for %(Hpm.pkgVersion)\")\n")
     let ctx: hooks::HookContext = hooks::HookContext { pkg_name: "post-hook-pkg", pkg_version: "2.0.0", store_path: root + "/store", old_version: "" }
     let r: error::HpmResult<bool> = hooks::run_hook(dir, hooks::HookKind::PostInstall, ctx, manifest::default_manifest("post-hook-pkg"))
     match r is
@@ -509,14 +529,79 @@ end
 fn test_hooks_fail_blocks(root: string) -> string is
     let dir: string = root + "/hooks-fail-test"
     utils::mkdir_all(dir + "/hooks")
-    fs::write(dir + "/hooks/pre-install.hl", "#!/bin/sh\necho 'Refusing'\nexit 1\n")
-    utils::make_executable(dir + "/hooks/pre-install.hl")
+    fs::write(dir + "/hooks/pre-install.wren", "import \"hpm\" for Hpm\nHpm.fail(\"Refusing\")\n")
     let ctx: hooks::HookContext = hooks::HookContext { pkg_name: "bad-hook-pkg", pkg_version: "1.0.0", store_path: root + "/store", old_version: "" }
     let r: error::HpmResult<bool> = hooks::run_hook(dir, hooks::HookKind::PreInstall, ctx, manifest::default_manifest("bad-hook-pkg"))
     match r is
         HpmResult::Err(_) => return ""
         HpmResult::Ok(_)  => return "pre-install hook failure should have blocked install"
     end
+end
+
+;; Hook próbujący zapisać poza dozwolonymi ścieżkami musi paść (blokuje pre-install).
+fn test_hooks_sandbox_escape(root: string) -> string is
+    let dir: string = root + "/hooks-escape-test"
+    utils::mkdir_all(dir + "/hooks")
+    fs::write(dir + "/hooks/pre-install.wren", "import \"hpm\" for Hpm\nHpm.write(\"/etc/hpm-escape-test\", \"x\")\n")
+    let ctx: hooks::HookContext = hooks::HookContext { pkg_name: "esc", pkg_version: "1.0.0", store_path: root + "/store", old_version: "" }
+    let r: error::HpmResult<bool> = hooks::run_hook(dir, hooks::HookKind::PreInstall, ctx, manifest::default_manifest("esc"))
+    if fs::exists("/etc/hpm-escape-test") is return "SANDBOX ESCAPE: hook wrote to /etc" end
+    match r is
+        HpmResult::Err(_) => return ""
+        HpmResult::Ok(_)  => return "a hook writing to /etc must fail"
+    end
+end
+
+;; Pakowanie i rozpakowanie squashfs przez statycznie zlinkowane biblioteki.
+fn test_squashfs_roundtrip(root: string) -> string is
+    let src: string = root + "/squash-src"
+    let out: string = root + "/squash-out"
+    utils::mkdir_all(src + "/bin")
+    fs::write(src + "/bin/tool", "payload-123")
+    fs::write(src + "/README", "readme")
+    let image: string = root + "/squash-test.squashfs"
+    let pr: error::HpmResult<bool> = native::squash_pack(src, image, "zstd", 0)
+    match pr is
+        HpmResult::Err(e) => return "pack failed: " + error::message(e)
+        HpmResult::Ok(_)  => is end
+    end
+    if !native::squash_probe(image) is return "packed image is not a valid squashfs" end
+    let xr: error::HpmResult<bool> = native::squash_extract(image, out)
+    match xr is
+        HpmResult::Err(e) => return "extract failed: " + error::message(e)
+        HpmResult::Ok(_)  => is end
+    end
+    if !fs::exists(out + "/bin/tool") is return "extracted tree misses bin/tool" end
+    if fs::read(out + "/bin/tool") != "payload-123" is return "extracted content differs" end
+    return ""
+end
+
+;; Pełny cykl skompresowanego pakietu przez prawdziwe funkcje hpm:
+;; compress → ensure_mounted (FUSE albo awaryjne rozpakowanie) → unmount → remove.
+fn test_squash_lifecycle(root: string) -> string is
+    let pkg_dir: string = root + "/lifecycle-store/pkg"
+    let ver_dir: string = pkg_dir + "/1.0.0"
+    utils::mkdir_all(ver_dir + "/bin")
+    fs::write(ver_dir + "/bin/app", "app-bytes")
+    let cr: error::HpmResult<bool> = squash::compress_after_install(ver_dir)
+    match cr is
+        HpmResult::Err(e) => return "compress failed: " + error::message(e)
+        HpmResult::Ok(done) => is if !done is return "compress_after_install reported not compressed" end end
+    end
+    if !squash::is_compressed(ver_dir) is return "sidecar .squashfs was not created" end
+    if fs::exists(ver_dir + "/bin/app") is return "original files should be gone after compression" end
+    let mr: error::HpmResult<bool> = squash::ensure_mounted(ver_dir)
+    match mr is
+        HpmResult::Err(e) => return "ensure_mounted failed (neither FUSE nor extraction worked): " + error::message(e)
+        HpmResult::Ok(_)  => is end
+    end
+    if !fs::exists(ver_dir + "/bin/app") is return "package content not available after ensure_mounted" end
+    if fs::read(ver_dir + "/bin/app") != "app-bytes" is return "package content differs" end
+    squash::unmount(ver_dir)
+    if fs::exists(ver_dir + "/bin/app") is return "unmount should clear an extracted/mounted copy" end
+    squash::remove_sidecar(ver_dir)
+    if squash::is_compressed(ver_dir) is return "remove_sidecar left the image behind" end
+    return ""
 end
 
 fn test_diff_manifests(root: string) -> string is
