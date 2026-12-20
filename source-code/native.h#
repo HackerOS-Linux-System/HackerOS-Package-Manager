@@ -1,0 +1,87 @@
+mod error
+
+;; ── libhpm_native.a — jedyna biblioteka natywna hpm, linkowana STATYCZNIE ──────
+;;
+;; Jeden zmergowany archiwum (patrz `native/Makefile`):
+;;   libsquashfs (zapis)  libsquashfuse_ll + libfuse3 (odczyt/montowanie)
+;;   libarchive (tar/zip) zstd lz4 lzma zlib lzo2 bz2
+;;   + wbudowany Wren 0.4.0 i host hooków (`native/hpm_wren.c`)
+;;
+;; Dzięki temu hpm NIE potrzebuje już zewnętrznych `mksquashfs`, `squashfuse`,
+;; `fusermount`, `tar`, `unzip` ani żadnego interpretera hooków.
+;;
+;; Typy: C `int` = `i32` (zwrot ujemny = błąd; powód w `hpm_last_error()`).
+
+extern static [c, "hpm_native"] is
+    fn hpm_last_error() -> string
+    fn hpm_squash_pack(src_dir: string, out_image: string, comp: string, level: i32) -> i32
+    fn hpm_squash_extract(image: string, dest_dir: string) -> i32
+    fn hpm_squash_probe(image: string) -> i32
+    fn hpm_squash_mount(image: string, mountpoint: string, pidfile: string) -> i32
+    fn hpm_squash_unmount(mountpoint: string, pidfile: string) -> i32
+    fn hpm_squash_is_mounted(mountpoint: string) -> i32
+    fn hpm_archive_extract(archive: string, dest_dir: string, strip: i32) -> i32
+    fn hpm_wren_run_hook(script_path: string) -> i32
+    fn hpm_wren_check(script_path: string) -> i32
+end
+
+pub fn last_error() -> string is
+    return hpm_last_error()
+end
+
+;; Ujemny kod z C -> HpmError::Io z komunikatem biblioteki.
+pub fn check_io(rc: i32) -> error::HpmResult<bool> is
+    if rc < 0 is
+        return error::HpmResult::Err(error::HpmError::Io(hpm_last_error()))
+    end
+    return error::HpmResult::Ok(true)
+end
+
+pub fn squash_pack(src_dir: string, out_image: string, comp: string, level: int) -> error::HpmResult<bool> is
+    let lv: i32 = level
+    return check_io(hpm_squash_pack(src_dir, out_image, comp, lv))
+end
+
+pub fn squash_extract(image: string, dest_dir: string) -> error::HpmResult<bool> is
+    return check_io(hpm_squash_extract(image, dest_dir))
+end
+
+pub fn squash_probe(image: string) -> bool is
+    let rc: i32 = hpm_squash_probe(image)
+    return rc == 0
+end
+
+pub fn squash_mount(image: string, mountpoint: string, pidfile: string) -> error::HpmResult<bool> is
+    return check_io(hpm_squash_mount(image, mountpoint, pidfile))
+end
+
+pub fn squash_is_mounted(mountpoint: string) -> bool is
+    let rc: i32 = hpm_squash_is_mounted(mountpoint)
+    return rc == 1
+end
+
+pub fn squash_unmount(mountpoint: string, pidfile: string) -> error::HpmResult<bool> is
+    return check_io(hpm_squash_unmount(mountpoint, pidfile))
+end
+
+;; tar(.gz|.bz2|.xz|.zst|.lz4) i zip — bez zewnętrznego `tar`/`unzip`.
+pub fn archive_extract(archive: string, dest_dir: string, strip: int) -> error::HpmResult<bool> is
+    let s: i32 = strip
+    return check_io(hpm_archive_extract(archive, dest_dir, s))
+end
+
+;; Sprawdza składnię hooka Wren bez uruchamiania. Ok(true) albo Err z komunikatem.
+pub fn wren_check(script_path: string) -> error::HpmResult<bool> is
+    let rc: i32 = hpm_wren_check(script_path)
+    if rc != 0 is
+        return error::HpmResult::Err(error::HpmError::Sandbox(hpm_last_error()))
+    end
+    return error::HpmResult::Ok(true)
+end
+
+;; Tylko w procesie potomnym, PO nałożeniu piaskownicy (Landlock/seccomp/rlimit).
+;; Zwraca kod wyjścia hooka: 0 ok · 1 Hpm.fail · 65 błąd kompilacji · 70 błąd wykonania.
+pub fn wren_run_hook(script_path: string) -> int is
+    let rc: i32 = hpm_wren_run_hook(script_path)
+    return rc
+end
