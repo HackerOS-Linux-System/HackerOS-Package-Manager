@@ -4,6 +4,7 @@ mod manifest
 mod sandbox
 mod state
 mod db
+mod native
 mod squash
 mod repo
 mod utils
@@ -291,20 +292,20 @@ fn print_help() is
     write("  hpm install @development  →  install all @development packages")
     write("  hpm tags                  →  list all available tags")
     write("")
-    write(fmt::bold("Hooks (Hacker Lang):"))
-    write("  Package hooks are placed in hooks/ subdirectory:")
-    write("  pre-install.hl                 runs before install (blocks on failure)")
-    write("  post-install.hl                runs after install")
-    write("  pre-remove.hl                  runs before removal (blocks on failure)")
-    write("  post-remove.hl                 runs after removal")
-    write("  post-update.hl                 runs after update")
-    write("  Also supported: .py .rb .sh")
+    write(fmt::bold("Hooks (Wren only):"))
+    write("  Package hooks are Wren scripts placed in hooks/:")
+    write("  pre-install.wren               runs before install (blocks on failure)")
+    write("  post-install.wren              runs after install")
+    write("  pre-remove.wren                runs before removal (blocks on failure)")
+    write("  post-remove.wren               runs after removal")
+    write("  post-update.wren               runs after update")
+    write("  Other languages (sh, Ruby, Python, Hacker Lang) are NOT supported, on purpose.")
     write("")
     write(fmt::bold("Package format:"))
     write("  info.hk          Manifest (name, version, bins, deps, sandbox, tags)")
     write("  build.toml       Build/download instructions (optional)")
     write("  contents/        Pre-built files")
-    write("  hooks/           Hacker Lang hooks (.hl) — pre/post install/remove")
+    write("  hooks/           Wren hooks (.wren) — pre/post install/remove")
     write("  info.hk.sig      GPG signature (optional)")
     write("")
     write("  ℹ hpm runs entirely as your user — no sudo is only needed")
