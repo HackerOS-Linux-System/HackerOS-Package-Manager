@@ -1,3 +1,5 @@
+mod native
+
 extern static [c] is
     fn fork() -> i32
     fn setenv(name: string, value: string, overwrite: i32) -> i32
@@ -90,6 +92,16 @@ end
 pub fn exec_child(interpreter: string, arg1: string) is
     execlp(interpreter, interpreter, arg1, 0)
     _exit(127)
+end
+
+;; Tylko w dziecku, PO nałożeniu restrykcji: uruchamia hook Wren w tym samym
+;; procesie (wbudowany VM z `libhpm_native.a`) i kończy proces jego kodem wyjścia.
+;; Nie wraca. Żaden zewnętrzny interpreter nie jest już potrzebny ani wołany —
+;; Wren jest JEDYNYM językiem hooków (patrz `hooks.h#`).
+pub fn exec_wren_child(script_path: string) is
+    let code: int = native::wren_run_hook(script_path)
+    let c: i32 = code
+    _exit(c)
 end
 
 ;; Tylko w rodzicu: czeka na dziecko i zwraca kod wyjścia (0-255).
