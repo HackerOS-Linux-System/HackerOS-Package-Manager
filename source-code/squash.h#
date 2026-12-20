@@ -1,7 +1,19 @@
 mod error
 mod utils
+mod native
 
-use "std -> fs" from "fs"
+use "std -> fs"  from "fs"
+use "std -> env" from "env"
+
+;; squashfs w hpm — w całości przez statycznie zlinkowane `libhpm_native.a`
+;; (`native.h#`): zapis = libsquashfs, odczyt/montowanie = libsquashfuse_ll +
+;; libfuse3 w procesie. Żadnego `mksquashfs` / `squashfuse` / `fusermount`.
+;;
+;; Montowanie FUSE potrzebuje /dev/fuse i pomocnika `fusermount3` z systemu
+;; (libfuse woła go sama przy montowaniu bez roota). Gdy FUSE jest niedostępny
+;; (kontener, brak /dev/fuse) hpm rozpakowuje obraz do katalogu wersji —
+;; wolniej i zajmuje miejsce, ale pakiet działa. Stan zapisuje znacznik
+;; `.<wersja>.extracted` obok pliku `.squashfs`.
 
 fn squashfs_sidecar(pkg_version_dir: string) -> string is
     let parts: [string] = string_split(pkg_version_dir, "/")
@@ -12,62 +24,64 @@ fn squashfs_sidecar(pkg_version_dir: string) -> string is
     return parent + "/." + version + ".squashfs"
 end
 
-fn have_tool(name: string) -> bool is
-    let r: error::HpmResult<int> = utils::run_command("which", [name])
-    match r is
-        HpmResult::Ok(code) => return code == 0
-        HpmResult::Err(_)   => return false
-    end
+fn pidfile_for(pkg_version_dir: string) -> string is
+    return squashfs_sidecar(pkg_version_dir) + ".pid"
 end
 
-;; Czy `dir` jest AKTUALNIE zamontowanym punktem montowania — sprawdza
-;; `/proc/mounts`, nie tylko czy katalog istnieje/jest pusty.
+fn extracted_marker(pkg_version_dir: string) -> string is
+    let sc: string = squashfs_sidecar(pkg_version_dir)
+    if sc == "" is return "" end
+    return string_slice(sc, 0, string_len(sc) - string_len(".squashfs")) + ".extracted"
+end
+
+;; Czy `dir` jest AKTUALNIE punktem montowania. Czyta natywnie
+;; /proc/self/mountinfo: `fs::read("/proc/mounts")` zwraca "" (pliki procfs mają
+;; rozmiar 0), więc poprzednia wersja nigdy nie widziała istniejącego montowania
+;; — `ensure_mounted` montowało wtedy tę samą wersję w kółko, a `unmount` nigdy
+;; nic nie odmontowywało.
 fn is_mount_point(dir: string) -> bool is
-    if !fs::exists("/proc/mounts") is return false end
-    let canon: string = normalize_path(dir)
-    let mounts: string = fs::read("/proc/mounts")
-    let lines: [string] = string_split(mounts, "\n")
-    let mut i: int = 0
-    while i < array_len(lines) is
-        let fields: [string] = string_split(lines[i], " ")
-        if array_len(fields) >= 2 && fields[1] == canon is return true end
-        i += 1
-    end
-    return false
+    return native::squash_is_mounted(dir)
 end
 
-;; `std -> fs` nie ma `canonicalize()` — usuwamy tylko końcowy `/`, co
-;; wystarcza, bo wszystkie ścieżki w tym module są już budowane jako
-;; absolutne przez `paths.h#`/`main.h#`.
-fn normalize_path(p: string) -> string is
-    if string_len(p) > 1 && string_ends_with(p, "/") is
-        return string_slice(p, 0, string_len(p) - 1)
-    end
-    return p
+;; Kompresor/poziom można zmienić: HPM_SQUASH_COMP=zstd|xz|gzip, HPM_SQUASH_LEVEL=<n>.
+;; (lz4 da się tylko CZYTAĆ — libsquashfs 1.2.0 zapisuje niestandardowe metabloki lz4.)
+fn pick_compressor() -> string is
+    let c: string = env::get_or("HPM_SQUASH_COMP", "zstd")
+    if c == "zstd" || c == "xz" || c == "gzip" is return c end
+    return "zstd"
+end
+
+fn pick_level() -> int is
+    let raw: string = env::get_or("HPM_SQUASH_LEVEL", "")
+    if raw == "" is return 0 end
+    let parsed: int? = parse_int(raw)
+    if parsed == nil is return 0 end
+    return parsed?
 end
 
 ;; Kompresuje `pkg_version_dir` do siostrzanego pliku squashfs, po czym
 ;; opróżnia oryginalny katalog (zostaje jako czysty punkt montowania).
-;; Best-effort: brak `mksquashfs` nigdy nie blokuje instalacji.
+;; Best-effort: błąd zapisu obrazu nigdy nie blokuje instalacji.
 pub fn compress_after_install(pkg_version_dir: string) -> error::HpmResult<bool> is
-    if !have_tool("mksquashfs") is return error::HpmResult::Ok(false) end
     let sidecar: string = squashfs_sidecar(pkg_version_dir)
     if sidecar == "" is return error::HpmResult::Ok(false) end
 
     let tmp_sidecar: string = sidecar + ".building"
     if fs::exists(tmp_sidecar) is fs::remove(tmp_sidecar) end
 
-    let r: error::HpmResult<int> = utils::run_command("mksquashfs",
-        [pkg_version_dir, tmp_sidecar, "-comp", "lz4", "-Xhc", "-noappend", "-no-progress"])
-
-    let mut ok: bool = false
+    let r: error::HpmResult<bool> = native::squash_pack(pkg_version_dir, tmp_sidecar, pick_compressor(), pick_level())
     match r is
-        HpmResult::Ok(code) => ok = code == 0
-        HpmResult::Err(_)   => ok = false
+        HpmResult::Err(e) => is
+            if fs::exists(tmp_sidecar) is fs::remove(tmp_sidecar) end
+            return error::HpmResult::Ok(false) ;; best-effort — pakiet zostaje nieskompresowany
+        end
+        HpmResult::Ok(_) => is end
     end
-    if !ok is
-        if fs::exists(tmp_sidecar) is fs::remove(tmp_sidecar) end
-        return error::HpmResult::Ok(false) ;; best-effort — pakiet zostaje nieskompresowany
+
+    ;; Zanim podmienimy katalog — upewnij się, że obraz da się odczytać.
+    if !native::squash_probe(tmp_sidecar) is
+        fs::remove(tmp_sidecar)
+        return error::HpmResult::Ok(false)
     end
 
     fs::rename(tmp_sidecar, sidecar)
@@ -83,69 +97,89 @@ pub fn compress_after_install(pkg_version_dir: string) -> error::HpmResult<bool>
     return error::HpmResult::Ok(true)
 end
 
-;; Upewnia się, że `pkg_version_dir` jest zamontowany, jeśli ma
-;; odpowiadający plik `.squashfs`. Idempotentne i tanie do wołania za
-;; każdym razem przed dostępem do store'owanego pakietu.
+fn dir_is_empty(dir: string) -> bool is
+    if !fs::exists(dir) is return true end
+    return array_len(fs::list_dir(dir)) == 0
+end
+
+;; Upewnia się, że `pkg_version_dir` jest dostępny, jeśli ma odpowiadający plik
+;; `.squashfs`: zamontowany (FUSE) albo — gdy FUSE niedostępny — rozpakowany.
+;; Idempotentne i tanie do wołania za każdym razem przed dostępem do pakietu.
 pub fn ensure_mounted(pkg_version_dir: string) -> error::HpmResult<bool> is
     let sidecar: string = squashfs_sidecar(pkg_version_dir)
     if sidecar == "" || !fs::exists(sidecar) is return error::HpmResult::Ok(true) end
     if is_mount_point(pkg_version_dir) is return error::HpmResult::Ok(true) end
 
-    if !have_tool("squashfuse") is
-        return error::HpmResult::Err(error::HpmError::Io(
-            "Package data is compressed (squashfs) but 'squashfuse' is not installed.\n" +
-            "  Install it: apt install squashfuse (or equivalent for your distro)."))
+    ;; Już rozpakowany awaryjnie?
+    let marker: string = extracted_marker(pkg_version_dir)
+    if marker != "" && fs::exists(marker) && !dir_is_empty(pkg_version_dir) is
+        return error::HpmResult::Ok(true)
     end
 
     utils::mkdir_all(pkg_version_dir)
-    let r: error::HpmResult<int> = utils::run_command("squashfuse", [sidecar, pkg_version_dir])
-    match r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
-        HpmResult::Ok(code) => is
-            if code != 0 is
-                return error::HpmResult::Err(error::HpmError::Io("Failed to mount " + sidecar))
+    let mr: error::HpmResult<bool> = native::squash_mount(sidecar, pkg_version_dir, pidfile_for(pkg_version_dir))
+    match mr is
+        HpmResult::Ok(_) => return error::HpmResult::Ok(true)
+        HpmResult::Err(mount_err) => is
+            ;; Fallback bez FUSE: rozpakuj obraz do katalogu wersji.
+            let xr: error::HpmResult<bool> = native::squash_extract(sidecar, pkg_version_dir)
+            match xr is
+                HpmResult::Ok(_) => is
+                    if marker != "" is fs::write(marker, "extracted\n") end
+                    return error::HpmResult::Ok(true)
+                end
+                HpmResult::Err(extract_err) => is
+                    return error::HpmResult::Err(error::HpmError::Io(
+                        "Cannot make compressed package available at " + pkg_version_dir + ".\n" +
+                        "  FUSE mount failed: " + error::message(mount_err) + "\n" +
+                        "  Extraction failed: " + error::message(extract_err)))
+                end
             end
-            return error::HpmResult::Ok(true)
         end
     end
 end
 
-;; Odmontowuje (jeśli zamontowany) — wołane przed usunięciem wersji ze
-;; store, żeby nie zostawić osieroconego uchwytu FUSE.
+;; Odmontowuje (jeśli zamontowany) albo czyści awaryjnie rozpakowaną kopię —
+;; wołane przed usunięciem wersji ze store, żeby nie zostawić osieroconego
+;; uchwytu FUSE ani śmieci.
 pub fn unmount(pkg_version_dir: string) -> error::HpmResult<bool> is
-    if !is_mount_point(pkg_version_dir) is return error::HpmResult::Ok(true) end
-
-    let fr: error::HpmResult<int> = utils::run_command("fusermount", ["-u", pkg_version_dir])
-    let mut ok: bool = false
-    match fr is
-        HpmResult::Ok(code) => ok = code == 0
-        HpmResult::Err(_)   => ok = false
+    if is_mount_point(pkg_version_dir) is
+        native::squash_unmount(pkg_version_dir, pidfile_for(pkg_version_dir))
     end
-    if !ok is
-        utils::run_command("umount", [pkg_version_dir])
+    let marker: string = extracted_marker(pkg_version_dir)
+    if marker != "" && fs::exists(marker) is
+        if fs::exists(pkg_version_dir) is
+            fs::rmdir_all(pkg_version_dir)
+            utils::mkdir_all(pkg_version_dir)
+        end
+        fs::remove(marker)
     end
     return error::HpmResult::Ok(true)
 end
 
-;; Kasuje sam plik `.squashfs` (jeśli istnieje) — wołane RAZEM z usunięciem
-;; katalogu wersji, inaczej zostałby osierocony.
+;; Kasuje sam plik `.squashfs` (jeśli istnieje) wraz z pidfile i znacznikiem —
+;; wołane RAZEM z usunięciem katalogu wersji, inaczej zostałby osierocony.
 pub fn remove_sidecar(pkg_version_dir: string) -> error::HpmResult<bool> is
     let sidecar: string = squashfs_sidecar(pkg_version_dir)
     if sidecar != "" && fs::exists(sidecar) is
         fs::remove(sidecar)
     end
+    let pf: string = pidfile_for(pkg_version_dir)
+    if fs::exists(pf) is fs::remove(pf) end
+    let marker: string = extracted_marker(pkg_version_dir)
+    if marker != "" && fs::exists(marker) is fs::remove(marker) end
     return error::HpmResult::Ok(true)
 end
 
-;; Czy ten katalog pakietu jest skompresowany (ma plik `.squashfs`
-;; siostrzany) — używane do raportowania w `hpm info`/`hpm doctor`.
+;; Czy ten katalog pakietu jest skompresowany (ma plik `.squashfs` siostrzany)
+;; — używane do raportowania w `hpm info`/`hpm doctor`.
 pub fn is_compressed(pkg_version_dir: string) -> bool is
     let sidecar: string = squashfs_sidecar(pkg_version_dir)
     return sidecar != "" && fs::exists(sidecar)
 end
 
-;; Rozmiar na dysku — dla pakietu skompresowanego to rozmiar pliku
-;; `.squashfs`, nie (zwykle pusty/niezamontowany) katalog.
+;; Rozmiar na dysku — dla pakietu skompresowanego to rozmiar pliku `.squashfs`,
+;; nie (zwykle pusty/niezamontowany) katalog.
 pub fn on_disk_size(pkg_version_dir: string) -> int is
     let sidecar: string = squashfs_sidecar(pkg_version_dir)
     if sidecar != "" && fs::exists(sidecar) is
@@ -154,12 +188,7 @@ pub fn on_disk_size(pkg_version_dir: string) -> int is
     return dir_size(pkg_version_dir)
 end
 
-;; Odpowiednik `commands::clean::dir_size` (rekurencyjna suma rozmiarów) —
-;; wołany stąd, więc definiujemy go tutaj i re-eksportujemy dla
-;; `commands/clean.h#`, zamiast tworzyć zależność w drugą stronę
-;; (`squash.h#` NIE powinien zależeć od `commands/`, dokładnie jak w Rust,
-;; gdzie zależność szła `commands::clean -> squash`, nie odwrotnie —
-;; funkcja i tak fizycznie żyje tu, bo `squash.rs::on_disk_size` jej używa).
+;; Rekurencyjna suma rozmiarów (`squash.h#` NIE zależy od `commands/`).
 pub fn dir_size(dir: string) -> int is
     if !fs::exists(dir) is return 0 end
     if fs::is_file(dir) is return fs::size(dir) end
