@@ -1,1 +1,24 @@
+name: build
 
+on:
+  push:
+  pull_request:
+
+jobs:
+  native:
+    name: native layer (static squashfs / libarchive / Wren)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config \
+            libsquashfs-dev libsquashfuse-dev libfuse3-dev libarchive-dev \
+            libzstd-dev liblz4-dev liblzma-dev zlib1g-dev liblzo2-dev libbz2-dev \
+            nettle-dev libacl1-dev libattr1-dev \
+            squashfs-tools zstd zip
+      - name: Build libhpm_native.a
+        run: make -C native
+      - name: Native self-tests
+        run: make -C native check
