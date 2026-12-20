@@ -357,6 +357,13 @@ pub fn satisfies(version: string, req: string) -> bool is
         let target: string = string_trim(string_slice(r, 1, string_len(r)))
         return minor_prefix_of(version) == minor_prefix_of(target) && compare_versions(version, target) >= 0
     end
+    if string_starts_with(r, "==") is
+        return compare_versions(version, string_trim(string_slice(r, 2, string_len(r)))) == 0
+    end
+    if string_starts_with(r, "=") is
+        ;; wcześniej "=2.0.0" było porównywane jako napis "=2.0.0" i nigdy nie pasowało
+        return compare_versions(version, string_trim(string_slice(r, 1, string_len(r)))) == 0
+    end
     return compare_versions(version, r) == 0
 end
 
