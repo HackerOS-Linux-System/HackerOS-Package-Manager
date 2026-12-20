@@ -6,6 +6,7 @@ mod utils
 mod hooks
 mod sandbox
 mod squash
+mod native
 mod paths
 mod colors
 mod verbose
@@ -536,15 +537,21 @@ end
 ;; przez `git archive` (szybkie, bez checkoutu roboczego drzewa).
 fn checkout_rev_to_dir(repo_path: string, rev: string, dest: string) -> error::HpmResult<bool> is
     utils::mkdir_all(dest)
-    let cmd: string = "git -C " + shq(repo_path) + " archive " + shq(rev) + " | tar -x -C " + shq(dest)
-    let r: error::HpmResult<int> = utils::run_command("sh", ["-c", cmd])
+    ;; Bez `sh -c "git archive | tar -x"`: tar do pliku, potem statyczne libarchive.
+    let tarball: string = env::temp_dir() + "/hpm-rev-" + to_string(time::now_unix()) + ".tar"
+    let r: error::HpmResult<int> = utils::run_command("git", ["-C", repo_path, "archive", "--format=tar", "-o", tarball, rev])
     match r is
         HpmResult::Err(e) => return error::HpmResult::Err(e)
         HpmResult::Ok(code) => is
-            if code != 0 is return error::HpmResult::Err(error::HpmError::Git("git archive failed for " + rev)) end
-            return error::HpmResult::Ok(true)
+            if code != 0 is
+                if fs::exists(tarball) is fs::remove(tarball) end
+                return error::HpmResult::Err(error::HpmError::Git("git archive failed for " + rev))
+            end
         end
     end
+    let xr: error::HpmResult<bool> = native::archive_extract(tarball, dest, 0)
+    fs::remove(tarball)
+    return xr
 end
 
 fn shq(s: string) -> string is
@@ -687,15 +694,11 @@ pub fn install_single_from_release(pkg_name: string, tag: string, rm: repo::Repo
             write("  → Extracting " + colors::white(hpm_asset.name) + "...")
             let checkout_dir: string = env::temp_dir() + "/hpm-release-checkout-" + to_string(time::now_unix())
             utils::mkdir_all(checkout_dir)
-            let tar_r: error::HpmResult<int> = utils::run_command("tar", ["-xf", tmp_archive, "-C", checkout_dir])
+            let tar_r: error::HpmResult<bool> = native::archive_extract(tmp_archive, checkout_dir, 0)
             fs::remove(tmp_archive)
             match tar_r is
-                HpmResult::Err(e) => return error::HpmResult::Err(e)
-                HpmResult::Ok(code) => is
-                    if code != 0 is
-                        return error::HpmResult::Err(error::HpmError::Io("Failed to extract " + hpm_asset.name + " (needs `tar` with zstd support — `apt install zstd`)"))
-                    end
-                end
+                HpmResult::Err(e) => return error::HpmResult::Err(error::HpmError::Io("Failed to extract " + hpm_asset.name + ": " + error::message(e)))
+                HpmResult::Ok(_)  => is end
             end
 
             let mr: error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(checkout_dir)
@@ -1215,22 +1218,20 @@ pub fn run_build_config(cfg: repo::BuildConfig, src_dir: string, version: string
         if is_tar is
             let ex: string = env::temp_dir() + "/hpm-extract-" + to_string(time::now_unix())
             utils::mkdir_all(ex)
-            let mut tar_args: [string] = ["-xf", tmp_path, "-C", ex]
-            if cfg.strip_components > 0 is tar_args = array_push(tar_args, "--strip-components=" + to_string(cfg.strip_components)) end
-            let tr: error::HpmResult<int> = utils::run_command("tar", tar_args)
+            let tr: error::HpmResult<bool> = native::archive_extract(tmp_path, ex, cfg.strip_components)
             match tr is
-                HpmResult::Ok(code) => is if code != 0 is return error::HpmResult::Err(error::HpmError::Io("tar extraction failed")) end end
-                HpmResult::Err(e)   => return error::HpmResult::Err(e)
+                HpmResult::Ok(_)  => is end
+                HpmResult::Err(e) => return error::HpmResult::Err(error::HpmError::Io("archive extraction failed: " + error::message(e)))
             end
             if cfg.binary_path == "" is utils::copy_dir_all(ex, contents_dir)
             else is fs::copy(ex + "/" + cfg.binary_path, dest) utils::make_executable(dest) end
         elsif is_zip is
             let ex2: string = env::temp_dir() + "/hpm-extract-" + to_string(time::now_unix())
             utils::mkdir_all(ex2)
-            let ur: error::HpmResult<int> = utils::run_command("unzip", ["-q", tmp_path, "-d", ex2])
+            let ur: error::HpmResult<bool> = native::archive_extract(tmp_path, ex2, cfg.strip_components)
             match ur is
-                HpmResult::Ok(code) => is if code != 0 is return error::HpmResult::Err(error::HpmError::Io("unzip failed")) end end
-                HpmResult::Err(e)   => return error::HpmResult::Err(e)
+                HpmResult::Ok(_)  => is end
+                HpmResult::Err(e) => return error::HpmResult::Err(error::HpmError::Io("zip extraction failed: " + error::message(e)))
             end
             if cfg.binary_path == "" is utils::copy_dir_all(ex2, contents_dir)
             else is fs::copy(ex2 + "/" + cfg.binary_path, dest) utils::make_executable(dest) end
