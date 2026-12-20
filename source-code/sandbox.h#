@@ -82,6 +82,8 @@ fn apply_landlock(path: string, extra_paths: [string], full_gui: bool) is
             landlock::allow_path(rs, "/lib", ro_access)
             landlock::allow_path(rs, "/lib64", ro_access)
             landlock::allow_path(rs, "/etc", ro_access)
+            landlock::allow_path(rs, "/bin", ro_access)
+            landlock::allow_path(rs, "/sbin", ro_access)
             landlock::allow_path(rs, "/tmp", fs_access)
             ;; Dodatkowe ścieżki zadeklarowane w `sandbox.filesystem` manifestu.
             let mut i: int = 0
@@ -115,6 +117,13 @@ fn apply_seccomp() is
         "wait4", "waitid", "socket", "connect", "bind", "listen", "accept4",
         "getsockopt", "setsockopt", "sendto", "recvfrom", "poll", "select",
         "epoll_wait", "epoll_ctl", "epoll_create1",
+        ;; Host hooków Wren (`native/hpm_wren.c`): operacje na plikach i procesach.
+        "openat", "mkdir", "mkdirat", "rmdir", "unlink", "unlinkat", "rename", "renameat",
+        "renameat2", "symlink", "symlinkat", "readlink", "readlinkat", "chmod", "fchmod",
+        "fchmodat", "getdents64", "newfstatat", "statx", "stat", "lstat", "fstat", "access",
+        "faccessat", "faccessat2", "uname", "getcwd", "pipe", "pipe2", "dup", "dup2", "dup3",
+        "fcntl", "clock_gettime", "clock_nanosleep", "nanosleep", "ftruncate", "fsync",
+        "getrandom", "umask", "lseek", "pread64", "write", "read", "close", "exit", "exit_group",
     ]
     let mut i: int = 0
     while i < array_len(extra) is
@@ -134,25 +143,57 @@ end
 
 ;; ── Hook sandboxing ──────────────────────────────────────────────────
 ;;
+;; Hooki są WYŁĄCZNIE w Wren (`hooks/<n>.wren`). Hook nie jest już osobnym
+;; procesem-interpreterem: dziecko po `fork()` nakłada restrykcje (sieć,
+;; rlimity, Landlock, seccomp) i dopiero wtedy uruchamia wbudowany VM Wren we
+;; własnym procesie (`sandbox_ffi::exec_wren_child`). Co hook może zrobić,
+;; określa wyłącznie klasa `Hpm` z `native/hpm_wren.c` — nie ma `system()`,
+;; powłoki ani `io`/`os`.
+;;
 ;; Hooki NIGDY nie dostają sieci, nawet jeśli pakiet deklaruje
 ;; `sandbox.network = true` dla samej aplikacji — chyba że manifest jawnie
-;; ustawia `sandbox.hooks_network` (pole dodane względem oryginalnego Rust
-;; TODO, bo `manifest.h#` już je obsługuje — patrz jego nagłówek).
-pub fn run_hook_sandboxed(dir: string, m: manifest::Manifest, interpreter: string, hook_path: string,
+;; ustawia `sandbox.hooks_network`.
+;;
+;; Dodatkowo (obrona warstwowa — działa też na jądrze bez Landlock) host
+;; sprawdza każdą ścieżkę względem tych samych korzeni, które dostaje Landlock:
+;;   HPM_HOOK_RW  katalog pakietu + /tmp + `sandbox.filesystem` z manifestu
+;;   HPM_HOOK_RO  /usr /lib /lib64 /etc /bin /sbin
+pub fn hook_rw_roots(dir: string, m: manifest::Manifest) -> string is
+    let mut roots: [string] = [dir, "/tmp"]
+    let mut i: int = 0
+    while i < array_len(m.sandbox.filesystem) is
+        if fs::exists(m.sandbox.filesystem[i]) is
+            roots = array_push(roots, m.sandbox.filesystem[i])
+        end
+        i += 1
+    end
+    return roots.join(":")
+end
+
+pub fn hook_ro_roots() -> string is
+    return "/usr:/lib:/lib64:/etc:/bin:/sbin"
+end
+
+pub fn run_hook_sandboxed(dir: string, m: manifest::Manifest, hook_path: string,
                           env_vars: [[string]], timeout_secs: int) -> error::HpmResult<SandboxOutput> is
     let stdout_path: string = fs::temp_file("hpm-hook-out")
     let stderr_path: string = fs::temp_file("hpm-hook-err")
     let limits: ResourceLimits = limits_for_hook()
     let allow_net: bool = m.sandbox.hooks_network
 
-    let pid: int = sandbox_ffi::fork_child(stdout_path, stderr_path, env_vars, timeout_secs)
+    let mut env_all: [[string]] = env_vars
+    env_all = array_push(env_all, ["HPM_HOOK_RW", hook_rw_roots(dir, m)])
+    env_all = array_push(env_all, ["HPM_HOOK_RO", hook_ro_roots()])
+    env_all = array_push(env_all, ["HPM_HOOK_NETWORK", if allow_net then "1" else "0"])
+
+    let pid: int = sandbox_ffi::fork_child(stdout_path, stderr_path, env_all, timeout_secs)
     if pid == 0 is
-        ;; ── DZIECKO: restrykcje, potem exec (nie wraca) ──
+        ;; ── DZIECKO: restrykcje, potem Wren w tym procesie (nie wraca) ──
         apply_network_isolation(allow_net)
         apply_rlimits(limits)
         apply_landlock(dir, m.sandbox.filesystem, false)
         apply_seccomp()
-        sandbox_ffi::exec_child(interpreter, hook_path)
+        sandbox_ffi::exec_wren_child(hook_path)
     end
     let code: int = if pid < 0 then -1 else sandbox_ffi::wait_child(pid)
 
