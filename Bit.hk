@@ -11,6 +11,9 @@
 
 [build]
 -> link => static
+-> native          => make -C native
+-> native-lib-path => native/build
+-> native-skip-if  => native/build/libhpm_native.a
 
 [default-build]
 -> profile => release
@@ -30,3 +33,6 @@
 -> install-local
 --> run => install -Dm755 cache/build/release/hpm /usr/bin/hpm
 --> description => Install the release binary to /usr/bin
+-> native-test
+--> run => make -C native check
+--> description => Self-tests of the static native layer (squashfs, Wren hooks, archives)
