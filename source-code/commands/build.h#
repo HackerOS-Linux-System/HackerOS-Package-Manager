@@ -2,6 +2,7 @@ mod error
 mod manifest
 mod utils
 mod colors
+mod hooks
 
 use "std -> fs"     from "fs"
 use "std -> fmt"    from "fmt"
@@ -69,6 +70,19 @@ pub fn build(args: [string]) -> error::HpmResult<bool> is
             "  contents/ — pre-built binary files\n  build.toml — instructions to download or build from source"))
     end
     write(pad(fmt::bold("Package structure:"), 40) + fmt::red("OK"))
+
+    ;; Hooki: tylko Wren, ze sprawdzeniem składni tym samym parserem co przy instalacji.
+    if fs::exists("hooks") is
+        write(pad(fmt::bold("Hooks (Wren only):"), 40) + "(checking...)")
+        let hook_msgs: [string] = hooks::validate_hooks(".")
+        let mut hmi: int = 0
+        while hmi < array_len(hook_msgs) is write("  " + hook_msgs[hmi]) hmi += 1 end
+        if hooks::has_errors(hook_msgs) is
+            return error::HpmResult::Err(error::HpmError::Manifest(
+                "hooks/ is invalid — HPM hooks are Wren-only (hooks/<name>.wren) and must parse."))
+        end
+        write(pad(fmt::bold("Hooks (Wren only):"), 40) + fmt::red("OK"))
+    end
 
     if has_contents is
         write(pad(fmt::bold("Binary executability:"), 40) + "(checking...)")
