@@ -1,0 +1,4 @@
+*.hpm
+*.hpm.sha256
+cache/
+native/build/
