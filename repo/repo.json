@@ -1,6 +1,8 @@
 {
   "packages": {
     "test": "https://github.com/michal92299/test",
-    "cosmic": "https://github.com/HackerOS-Linux-System/cosmic.git"
+    "cosmic": "https://github.com/HackerOS-Linux-System/packaging/tree/main/cosmic",
+    "wren": "https://github.com/HackerOS-Linux-System/packaging/tree/main/wren",
+    "dirt": "https://github.com/HackerOS-Linux-System/packaging/tree/main/dirt"
   }
 }
