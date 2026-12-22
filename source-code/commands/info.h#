@@ -112,7 +112,7 @@ pub fn info(package: string) -> error::HpmResult<bool> is
 
                             if array_len(local_versions) > 0 is
                                 write("")
-                                write("  " + fmt::bold("Available versions (from git tags):"))
+                                write("  " + fmt::bold("Available versions:"))
                                 let mut vi: int = 0
                                 while vi < array_len(local_versions) is
                                     let v: string = local_versions[vi]
