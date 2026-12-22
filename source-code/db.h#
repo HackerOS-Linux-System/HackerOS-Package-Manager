@@ -56,6 +56,9 @@ pub fn open_conn() -> string is
     return conn
 end
 
+;; `db::query` zwraca wiersze jako mapy "kolumna -> wartość" (nie listy), stąd
+;; alias `AS line` w każdym SELECT i odczyt przez `db::col_str`.
+
 ;; ── Odczyt relacji (required_by / depends_on / conflicts_with) ─────────
 ;; Zwraca listę (name, version, value) jako spłaszczone rekordy — wołający
 ;; sam dopasowuje do właściwego `VersionInfo` po (name, version).
@@ -66,14 +69,13 @@ struct RelationRow is
 end
 
 fn load_relation(conn: string, table: string, value_col: string) -> [RelationRow] is
-    let sql: string = "SELECT name || char(31) || version || char(31) || " + value_col + " FROM " + table
+    let sql: string = "SELECT name || char(31) || version || char(31) || " + value_col + " AS line FROM " + table
     let rows: [any] = db::query(conn, sql)
     let mut out: [RelationRow] = []
     let mut i: int = 0
     while i < array_len(rows) is
-        let row: [any] = rows[i]
-        if array_len(row) > 0 is
-            let line: string = to_string(row[0])
+        let line: string = db::col_str(rows[i], "line")
+        if line != "" is
             let fields: [string] = string_split(line, us())
             if array_len(fields) >= 3 is
                 out = array_push(out, RelationRow { name: fields[0], version: fields[1], value: fields[2] })
@@ -90,15 +92,14 @@ pub fn load_state() -> error::HpmResult<state::State> is
     let conn: string = open_conn()
 
     let sql: string = "SELECT name || char(31) || version || char(31) || checksum || char(31) || " +
-        "pinned || char(31) || manually_installed || char(31) || installed_at FROM packages"
+        "pinned || char(31) || manually_installed || char(31) || installed_at AS line FROM packages"
     let rows: [any] = db::query(conn, sql)
 
     let mut packages: [state::VersionInfo] = []
     let mut i: int = 0
     while i < array_len(rows) is
-        let row: [any] = rows[i]
-        if array_len(row) > 0 is
-            let line: string = to_string(row[0])
+        let line: string = db::col_str(rows[i], "line")
+        if line != "" is
             let f: [string] = string_split(line, us())
             if array_len(f) >= 6 is
                 let mut info: state::VersionInfo = state::version_info_new(f[0], f[1], f[2], f[4] == "1")
@@ -126,14 +127,13 @@ pub fn load_state() -> error::HpmResult<state::State> is
     end
 
     ;; Snapshoty
-    let snap_sql: string = "SELECT timestamp || char(31) || description || char(31) || packages_json FROM snapshots ORDER BY id"
+    let snap_sql: string = "SELECT timestamp || char(31) || description || char(31) || packages_json AS line FROM snapshots ORDER BY id"
     let snap_rows: [any] = db::query(conn, snap_sql)
     let mut history: [state::RollbackEntry] = []
     let mut s: int = 0
     while s < array_len(snap_rows) is
-        let row: [any] = snap_rows[s]
-        if array_len(row) > 0 is
-            let line: string = to_string(row[0])
+        let line: string = db::col_str(snap_rows[s], "line")
+        if line != "" is
             let f: [string] = string_split(line, us())
             if array_len(f) >= 3 is
                 history = array_push(history, state::RollbackEntry {
@@ -260,13 +260,12 @@ end
 
 pub fn load_wrapper_names() -> error::HpmResult<state::WrapperNames> is
     let conn: string = open_conn()
-    let rows: [any] = db::query(conn, "SELECT key || char(31) || wrapper_name FROM wrapper_names")
+    let rows: [any] = db::query(conn, "SELECT key || char(31) || wrapper_name AS line FROM wrapper_names")
     let mut wn: state::WrapperNames = state::wrapper_names_new()
     let mut i: int = 0
     while i < array_len(rows) is
-        let row: [any] = rows[i]
-        if array_len(row) > 0 is
-            let line: string = to_string(row[0])
+        let line: string = db::col_str(rows[i], "line")
+        if line != "" is
             let f: [string] = string_split(line, us())
             if array_len(f) >= 2 is
                 wn.keys = array_push(wn.keys, f[0])
