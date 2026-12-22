@@ -160,6 +160,27 @@ Then run one of its binaries through the exact same sandbox `hpm run` uses:
 hpm dev ./my-package run my-binary --some-flag
 ```
 
+## Directory entries (monorepo)
+
+An entry in `repo.json` (or any index given by `HPM_REPO_JSON_URL`) can point to
+a whole repository or to a directory inside one:
+
+```json
+{ "packages": {
+  "my-tool": "https://github.com/someone/my-tool",
+  "wren":    "https://github.com/HackerOS-Linux-System/packaging/tree/main/wren"
+} }
+```
+
+Supported forms: GitHub `/tree/<branch>/<dir>`, GitLab `/-/tree/<branch>/<dir>`,
+Gitea/Forgejo `/src/branch/<branch>/<dir>`. Branch names containing `/` are not
+supported. `info.hk`, `build.toml`, `hooks/` and `contents/` live in `<dir>`.
+
+Versions: the version in `info.hk` at the branch tip is always installable.
+Older versions need a per-package tag (`wren-v1.2.0` or `wren/v1.2.0`);
+repository-wide tags such as `v1.2.0` are ignored for directory entries.
+With `--release`, the asset must be `<pkg>.hpm` or `<pkg>-<version>...hpm`.
+
 ## Distributing via GitHub Releases (`--release`)
 
 `repo-list.json` / `repo.json` still just contains a repo URL — that format is
