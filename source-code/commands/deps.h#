@@ -71,7 +71,7 @@ pub fn deps(spec: string) -> error::HpmResult<bool> is
                         match pkg_versions_r is
                             HpmResult::Ok(pkg_versions) => is
                                 let mut vi: int = 0
-                                let mut found_ver: repo::TagManifest = repo::TagManifest { version: "", commit: "", manifest: manifest::default_manifest("") }
+                                let mut found_ver: repo::TagManifest = repo::TagManifest { version: "", commit: "", rev: "", manifest: manifest::default_manifest("") }
                                 let mut have_ver: bool = false
                                 while vi < array_len(pkg_versions) is
                                     if pkg_versions[vi].version == top.ver is
