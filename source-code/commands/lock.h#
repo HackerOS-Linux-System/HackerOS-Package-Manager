@@ -419,7 +419,20 @@ fn get_git_commit(pkg_name: string, version: string) -> string is
     if !fs::exists(repos_dir) is return "unknown" end
 
     let out_file: string = env::temp_dir() + "/hpm-lock-commit-" + to_string(time::now_unix())
-    run_git(repos_dir, "rev-parse \"v" + version + "\" 2>/dev/null || git -C " + shell_q(repos_dir) + " rev-parse \"" + version + "\" 2>/dev/null || git -C " + shell_q(repos_dir) + " rev-parse HEAD", out_file)
+    ;; `<pkg>-v<ver>` / `<pkg>/v<ver>` to tagi pakietów-katalogów w monorepo —
+    ;; sprawdzane przed globalnym `v<ver>`. Bez tagu: czubek gałęzi z klonu.
+    let candidates: [string] = [pkg_name + "-v" + version, pkg_name + "-" + version,
+        pkg_name + "/v" + version, pkg_name + "/" + version, "v" + version, version, "origin/HEAD", "HEAD"]
+    ;; Cały łańcuch `||` w podpowłoce, żeby przekierowanie objęło każdą
+    ;; próbę, a nie tylko ostatnią.
+    let mut script: string = ""
+    let mut i: int = 0
+    while i < array_len(candidates) is
+        if i > 0 is script = script + " || " end
+        script = script + "git -C " + shell_q(repos_dir) + " rev-parse --verify --quiet " + shell_q(candidates[i] + "^0")
+        i += 1
+    end
+    utils::run_command("sh", ["-c", "(" + script + ") > " + shell_q(out_file) + " 2>/dev/null"])
     let mut out: string = "unknown"
     if fs::exists(out_file) is
         let content: string = string_trim(fs::read(out_file))
@@ -431,11 +444,6 @@ end
 
 fn shell_q(s: string) -> string is
     return "'" + string_replace(s, "'", "'\\''") + "'"
-end
-
-fn run_git(repo_path: string, git_args_str: string, out_file: string) is
-    let cmd: string = "git -C " + shell_q(repo_path) + " " + git_args_str + " > " + shell_q(out_file) + " 2>/dev/null"
-    utils::run_command("sh", ["-c", cmd])
 end
 
 fn print_help() is
