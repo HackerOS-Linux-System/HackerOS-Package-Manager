@@ -12,6 +12,7 @@ mod colors
 mod verbose
 mod remove
 
+use "std -> regex" from "regex"
 use "std -> fs"   from "fs"
 use "std -> fmt"  from "fmt"
 use "std -> io"   from "io"
@@ -558,6 +559,19 @@ fn shq(s: string) -> string is
     return "'" + string_replace(s, "'", "'\\''") + "'"
 end
 
+;; Release monorepo jest wspólny dla wielu pakietów, więc dla wpisu-katalogu
+;; bierzemy tylko `<pakiet>.hpm` albo `<pakiet>-[v]<wersja>....hpm`.
+pub fn asset_belongs_to(asset: string, pkg_name: string, pkg_url: string) -> bool is
+    let src: repo::RepoSource = repo::parse_source(pkg_url)
+    if src.subdir == "" is return true end
+    if asset == pkg_name + ".hpm" is return true end
+    let prefix: string = pkg_name + "-"
+    if !string_starts_with(asset, prefix) is return false end
+    let mut rest: string = string_slice(asset, string_len(prefix), string_len(asset))
+    if string_starts_with(rest, "v") is rest = string_slice(rest, 1, string_len(rest)) end
+    return regex::is_match(rest, "^[0-9]")
+end
+
 ;; ── install_single / install_single_from_release ───────────────────
 
 pub fn install_single(pkg_name: string, version: string, rm: repo::RepoManager, s: state::State, manually_installed: bool) -> error::HpmResult<state::State> is
@@ -569,32 +583,46 @@ pub fn install_single(pkg_name: string, version: string, rm: repo::RepoManager, 
     match repo_r is
         HpmResult::Err(e) => return error::HpmResult::Err(e)
         HpmResult::Ok(repo_path) => is
+            let src: repo::RepoSource = repo::parse_source(pkg_url)
             let mut selected_version: string = version
-            let mut rev: string = if version != "" then "v" + version else ""
+            let mut rev: string = ""
 
-            if version == "" is
-                let versions_r: error::HpmResult<[repo::TagManifest]> = repo::get_package_versions(rm, pkg_name)
-                match versions_r is
-                    HpmResult::Ok(vs) => is
-                        if array_len(vs) > 0 is
-                            selected_version = vs[array_len(vs) - 1].version
-                            rev = "v" + selected_version
-                        else is
-                            write("  ⚠ No tags for '" + pkg_name + "', installing from HEAD.")
-                            selected_version = "HEAD"
-                            rev = "HEAD"
-                        end
+            let versions_r: error::HpmResult<[repo::TagManifest]> = repo::get_package_versions(rm, pkg_name)
+            match versions_r is
+                HpmResult::Ok(vs) => is
+                    if version == "" && array_len(vs) > 0 is
+                        selected_version = vs[array_len(vs) - 1].version
                     end
-                    HpmResult::Err(_) => is selected_version = "HEAD" rev = "HEAD" end
+                    let mut vi: int = 0
+                    while vi < array_len(vs) is
+                        if vs[vi].version == selected_version is rev = vs[vi].rev end
+                        vi += 1
+                    end
+                end
+                HpmResult::Err(e) => is
+                    if src.subdir != "" is return error::HpmResult::Err(e) end
+                end
+            end
+
+            if rev == "" is
+                if src.subdir != "" is
+                    return error::HpmResult::Err(error::HpmError::VersionNotFound(pkg_name, selected_version))
+                end
+                if version == "" is
+                    write("  ⚠ No tags for '" + pkg_name + "', installing from HEAD.")
+                    selected_version = "HEAD"
+                    rev = "HEAD"
+                else is
+                    rev = "v" + version
                 end
             end
 
             write("  → Extracting " + colors::white(pkg_name) + "@" + fmt::red(selected_version) + "...")
             let checkout_dir: string = env::temp_dir() + "/hpm-checkout-" + pkg_name + "-" + to_string(time::now_unix())
-            let ext_r: error::HpmResult<bool> = checkout_rev_to_dir(repo_path, rev, checkout_dir)
+            let ext_r: error::HpmResult<bool> = checkout_rev_to_dir(repo_path, repo::tree_spec(rev, src.subdir), checkout_dir)
             if error::is_err(ext_r) is
                 ;; fallback: spróbuj gołej wersji (bez "v")
-                let ext_r2: error::HpmResult<bool> = checkout_rev_to_dir(repo_path, selected_version, checkout_dir)
+                let ext_r2: error::HpmResult<bool> = checkout_rev_to_dir(repo_path, repo::tree_spec(selected_version, src.subdir), checkout_dir)
                 if error::is_err(ext_r2) is match ext_r2 is HpmResult::Err(e) => return error::HpmResult::Err(e) HpmResult::Ok(_) => is end end end
             end
 
@@ -628,12 +656,12 @@ pub fn install_single_from_release(pkg_name: string, tag: string, rm: repo::Repo
             let mut ai: int = 0
             while ai < array_len(release.assets) is
                 let a: repo::GithubAsset = release.assets[ai]
-                if string_ends_with(a.name, ".hpm") is hpm_asset = a end
+                if string_ends_with(a.name, ".hpm") && asset_belongs_to(a.name, pkg_name, pkg_url) is hpm_asset = a end
                 ai += 1
             end
             if hpm_asset.name == "" is
                 return error::HpmResult::Err(error::HpmError::Manifest(
-                    "Release '" + release.tag_name + "' of " + owner + "/" + repo_name + " has no .hpm asset.\n" +
+                    "Release '" + release.tag_name + "' of " + owner + "/" + repo_name + " has no .hpm asset for " + pkg_name + ".\n" +
                     "  The maintainer needs to run `hpm build --output name.hpm` and attach it to the Release."))
             end
             let mut aj: int = 0
