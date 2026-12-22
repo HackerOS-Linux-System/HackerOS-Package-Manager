@@ -268,7 +268,10 @@ end
 ;; jeden skrypt powłoki (`sh -e`), w piaskownicy.
 pub fn run_commands(path: string, m: manifest::Manifest, commands: [string]) -> error::HpmResult<bool> is
     let script: string = path + "/run_commands.sh"
-    fs::write(script, "#!/bin/sh\nset -e\n" + commands.join("\n") + "\n")
+    ;; `run_isolated` nie zmienia katalogu roboczego, a polecenia budowania są
+    ;; względne (`./_hpm_build.sh`, `sh scripts/...`) — stąd jawne `cd`.
+    let quoted_dir: string = "'" + string_replace(path, "'", "'\\''") + "'"
+    fs::write(script, "#!/bin/sh\nset -e\ncd " + quoted_dir + "\n" + commands.join("\n") + "\n")
     let exec_r: error::HpmResult<bool> = utils::make_executable(script)
     if error::is_err(exec_r) is return exec_r end
 
