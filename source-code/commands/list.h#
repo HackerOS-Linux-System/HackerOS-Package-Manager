@@ -1,10 +1,12 @@
+using: 2027
+
 mod colors
 mod error
 mod state
 mod paths
 mod repo
 
-use "std -> fmt" from "fmt"
+get [std::fmt] from [*]
 
 pub fn list_installed() -> error::HpmResult<bool> is
     let s_r: error::HpmResult<state::State> = state::state_load()
@@ -12,11 +14,11 @@ pub fn list_installed() -> error::HpmResult<bool> is
         HpmResult::Err(e) => return error::HpmResult::Err(e)
         HpmResult::Ok(s) => is
             if array_len(s.packages) == 0 is
-                write("→ No packages installed.")
+                writeln("→ No packages installed.")
                 return error::HpmResult::Ok(true)
             end
-            write("→ Installed packages:")
-            write("  Package              Version         Pinned   Tags")
+            writeln("→ Installed packages:")
+            writeln("  Package              Version         Pinned   Tags")
 
             let mut seen_names: [string] = []
             let mut i: int = 0
@@ -56,7 +58,7 @@ pub fn list_installed() -> error::HpmResult<bool> is
                     let ver_disp: string = if is_current then colors::white(info.version) else info.version
                     let current_marker: string = if is_current then fmt::dim("(current)") else ""
 
-                    write("  " + pad(name_disp, 20) + " " + pad(ver_disp, 15) + " " + pad(pinned, 8) + " " + current_marker + " " + fmt::dim(tags_str))
+                    writeln("  " + pad(name_disp, 20) + " " + pad(ver_disp, 15) + " " + pad(pinned, 8) + " " + current_marker + " " + fmt::dim(tags_str))
                     v += 1
                 end
                 n += 1
