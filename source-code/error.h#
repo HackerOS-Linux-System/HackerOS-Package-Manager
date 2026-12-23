@@ -1,4 +1,6 @@
-use "bit -> nidus" from "nidus"
+using: 2027
+
+get [bit::nidus]
 
 ;; Warianty 1:1 z Rust `enum HpmError`:
 ;;   PackageNotFound(String)
