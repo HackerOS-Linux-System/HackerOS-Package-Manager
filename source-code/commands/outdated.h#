@@ -1,3 +1,5 @@
+using: 2027
+
 mod colors
 mod error
 mod repo
@@ -5,7 +7,7 @@ mod state
 mod paths
 mod utils
 
-use "std -> fmt" from "fmt"
+get [std::fmt] from [*]
 
 pub fn outdated() -> error::HpmResult<bool> is
     let rm_r: error::HpmResult<repo::RepoManager> = repo::repo_manager_load()
@@ -52,18 +54,18 @@ pub fn outdated() -> error::HpmResult<bool> is
                     end
 
                     if array_len(outdated_names) == 0 is
-                        write("✔ All packages are up to date.")
+                        writeln("✔ All packages are up to date.")
                     else is
-                        write("→ Outdated packages:\n")
-                        write("  Package              Current         Latest")
-                        write("  " + repeat_char("─", 55))
+                        writeln("→ Outdated packages:\n")
+                        writeln("  Package              Current         Latest")
+                        writeln("  " + repeat_char("─", 55))
                         let mut o: int = 0
                         while o < array_len(outdated_names) is
-                            write("  " + colors::magenta(outdated_names[o]) + "  " + fmt::red(outdated_cur[o]) + "  " + fmt::red(outdated_latest[o]))
+                            writeln("  " + colors::magenta(outdated_names[o]) + "  " + fmt::red(outdated_cur[o]) + "  " + fmt::red(outdated_latest[o]))
                             o += 1
                         end
-                        write("")
-                        write("  Run " + fmt::dim("hpm update") + " to update all.")
+                        writeln("")
+                        writeln("  Run " + fmt::dim("hpm update") + " to update all.")
                     end
                     return error::HpmResult::Ok(true)
                 end
