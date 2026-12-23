@@ -1,11 +1,13 @@
+using: 2027
+
 mod error
 mod utils
 mod manifest
 mod sandbox
 mod native
 
-use "std -> fs"  from "fs"
-use "std -> fmt" from "fmt"
+get [std::fs] from [*]
+get [std::fmt] from [*]
 
 ;; ── Hooki pakietów: WYŁĄCZNIE Wren ────────────────────────────────────
 ;;
@@ -17,7 +19,7 @@ use "std -> fmt" from "fmt"
 ;; Inne języki (Ruby, powłoka, Python, Hacker Lang, ...) są CELOWO niedostępne:
 ;; paczka z takim hookiem jest odrzucana jawnym błędem (nie ignorowana po cichu).
 ;; Hook działa w osadzonym VM Wren (statycznie zlinkowanym w hpm), wewnątrz
-;; piaskownicy — patrz `sandbox::run_hook_sandboxed` i `native/hpm_wren.c`.
+;; piaskownicy — patrz `sandbox::run_hook_sandboxed` i `wren_host.h#`.
 
 ;; ── HookKind ─────────────────────────────────────────────────────────
 
@@ -129,7 +131,7 @@ end
 fn unsupported_message(kind: HookKind, files: [string]) -> string is
     return "Hook '" + display(kind) + "' is written in an unsupported language: hooks/" + files.join(", hooks/") + ".\n" +
         "  HPM hooks are Wren-only — other languages (shell, Ruby, Python, Hacker Lang) are not available on purpose.\n" +
-        "  Rewrite it as hooks/" + base_name(kind) + hook_extension() + " (see native/README.md for the Hpm API)."
+        "  Rewrite it as hooks/" + base_name(kind) + hook_extension() + " (see the Hooks section of README.md for the Hpm API)."
 end
 
 pub fn run_hook(dir: string, kind: HookKind, ctx: HookContext, m: manifest::Manifest) -> error::HpmResult<bool> is
@@ -138,14 +140,14 @@ pub fn run_hook(dir: string, kind: HookKind, ctx: HookContext, m: manifest::Mani
         let bad: [string] = find_unsupported_for(dir, kind)
         if array_len(bad) > 0 is
             let msg: string = unsupported_message(kind, bad)
-            write(fmt::dim("  ✘ " + msg))
+            writeln(fmt::dim("  ✘ " + msg))
             return error::HpmResult::Err(error::HpmError::Sandbox(msg))
         end
         return error::HpmResult::Ok(false)
     end
 
     let net_note: string = if m.sandbox.hooks_network then ", network: allowed" else ""
-    write("  → Running " + display(kind) + " hook (" + path_filename(hf.path) + ", Wren, sandboxed" + net_note + ")...")
+    writeln("  → Running " + display(kind) + " hook (" + path_filename(hf.path) + ", Wren, sandboxed" + net_note + ")...")
 
     let mut env_vars: [[string]] = [
         env_pair("HPM_PKG_NAME", ctx.pkg_name),
@@ -168,7 +170,7 @@ pub fn run_hook(dir: string, kind: HookKind, ctx: HookContext, m: manifest::Mani
                 let out_lines: [string] = string_split(output.stdout, "\n")
                 let mut oi: int = 0
                 while oi < array_len(out_lines) is
-                    if out_lines[oi] != "" is write("    " + fmt::dim(out_lines[oi])) end
+                    if out_lines[oi] != "" is writeln("    " + fmt::dim(out_lines[oi])) end
                     oi += 1
                 end
             end
@@ -176,13 +178,13 @@ pub fn run_hook(dir: string, kind: HookKind, ctx: HookContext, m: manifest::Mani
                 let err_lines: [string] = string_split(output.stderr, "\n")
                 let mut ei: int = 0
                 while ei < array_len(err_lines) is
-                    if err_lines[ei] != "" is write("    " + fmt::dim("hook: ") + err_lines[ei]) end
+                    if err_lines[ei] != "" is writeln("    " + fmt::dim("hook: ") + err_lines[ei]) end
                     ei += 1
                 end
             end
 
             if output.exit_code == 0 is
-                write("  ✔ Hook " + display(kind) + " completed")
+                writeln("  ✔ Hook " + display(kind) + " completed")
                 return error::HpmResult::Ok(true)
             else is
                 let reason: string = exit_reason(output.exit_code)
@@ -192,7 +194,7 @@ pub fn run_hook(dir: string, kind: HookKind, ctx: HookContext, m: manifest::Mani
                         "  Pre-install/pre-remove hooks block the operation on failure.\n" +
                         "  Fix hooks/" + base_name(kind) + hook_extension() + " or remove it to skip the hook."))
                 else is
-                    write(fmt::dim("  ⚠ Hook '" + display(kind) + "' failed (" + reason + "), continuing"))
+                    writeln(fmt::dim("  ⚠ Hook '" + display(kind) + "' failed (" + reason + "), continuing"))
                     return error::HpmResult::Ok(true)
                 end
             end
@@ -200,7 +202,7 @@ pub fn run_hook(dir: string, kind: HookKind, ctx: HookContext, m: manifest::Mani
     end
 end
 
-;; Kody wyjścia hosta Wren (`native/hpm_native.h`).
+;; Kody wyjścia hosta Wren (`wren_host.h#`).
 fn exit_reason(code: int) -> string is
     if code == 65  is return "Wren compile error" end
     if code == 70  is return "Wren runtime error" end
@@ -235,7 +237,7 @@ pub fn install_hooks(src_dir: string, dest_dir: string) -> error::HpmResult<bool
                 let dst_path: string = hooks_dst + "/" + name
                 fs::copy(src_path, dst_path)
             else is
-                write(fmt::dim("  ⚠ Skipping hooks/" + name + " — hooks are Wren-only (.wren)"))
+                writeln(fmt::dim("  ⚠ Skipping hooks/" + name + " — hooks are Wren-only (.wren)"))
             end
         end
         i += 1
