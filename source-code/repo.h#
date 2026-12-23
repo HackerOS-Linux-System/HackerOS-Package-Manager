@@ -1,17 +1,19 @@
+using: 2027
+
 mod error
 mod manifest
 mod utils
 mod paths
 mod verbose
 
-use "std -> fs"    from "fs"
-use "std -> path"  from "path"
-use "std -> json"  from "json"
-use "std -> regex" from "regex"
-use "std -> sort"  from "sort"
-use "std -> toml"  from "toml"
-use "std -> time"  from "time"
-use "std -> env"   from "env"
+get [std::fs] from [*]
+get [std::path] from [*]
+get [std::json] from [*]
+get [std::regex] from [*]
+get [std::sort] from [*]
+get [std::toml] from [*]
+get [std::time] from [*]
+get [std::env] from [*]
 
 fn repo_json_url_default() -> string is
     return "https://raw.githubusercontent.com/HackerOS-Linux-System/HackerOS-Package-Manager/main/repo/repo.json"
@@ -72,6 +74,14 @@ pub fn validate_repo_url(raw_url: string) -> error::HpmResult<bool> is
     end
 
     let src: RepoSource = parse_source(url)
+    if src.file != "" is
+        if !string_starts_with(url, "https://") is
+            return error::HpmResult::Err(error::HpmError::InvalidArg("Single-file entry '" + url + "' must use https://"))
+        end
+        if src.pin != "" && !(string_len(src.pin) == 71 && regex::is_match(src.pin, "^sha256=[0-9a-fA-F]+$")) is
+            return error::HpmResult::Err(error::HpmError::InvalidArg("Bad checksum in '" + url + "' (expected #sha256=<64 hex>)"))
+        end
+    end
     if src.subdir != "" || src.branch != "" is
         if !is_safe_branch(src.branch) is
             return error::HpmResult::Err(error::HpmError::InvalidArg("Repository URL '" + url + "' has an invalid branch name"))
@@ -93,11 +103,19 @@ end
 ;;   https://codeberg.org/o/r/src/branch/<gałąź>/<katalog>  (Gitea / Forgejo)
 ;; <katalog> może być zagnieżdżony (a/b/c). Nazwa gałęzi nie może zawierać "/"
 ;; (z samego URL-a nie da się odróżnić jej od początku ścieżki).
+;;
+;; POJEDYNCZY PLIK manifestu (tylko https, rozszerzenie .hk) — pakiet z [recipe]:
+;;   https://github.com/o/r/blob/<gałąź>/<ścieżka>/info.hk
+;;   https://raw.githubusercontent.com/o/r/<gałąź>/<ścieżka>/info.hk
+;;   https://gdziekolwiek/dowolna/ścieżka/pakiet.hk
+;; Opcjonalnie z przypiętą sumą:  ...info.hk#sha256=<64 znaki hex>
 
 pub struct RepoSource is
     pub repo_url: string ;; adres dla `git clone`
     pub branch:   string ;; "" = domyślna gałąź
     pub subdir:   string ;; "" = katalog główny repo
+    pub file:     string ;; != "" -> wpis to pojedynczy plik; adres do pobrania
+    pub pin:      string ;; oczekiwana SHA-256 pliku ("" = bez przypięcia)
 end
 
 fn strip_trailing_slashes(s: string) -> string is
@@ -108,7 +126,7 @@ end
 
 pub fn parse_source(raw_url: string) -> RepoSource is
     let url: string = string_trim(raw_url)
-    let whole: RepoSource = RepoSource { repo_url: url, branch: "", subdir: "" }
+    let whole: RepoSource = RepoSource { repo_url: url, branch: "", subdir: "", file: "", pin: "" }
     if !string_starts_with(url, "https://") && !string_starts_with(url, "http://") is return whole end
 
     let mut clean: string = url
@@ -117,6 +135,13 @@ pub fn parse_source(raw_url: string) -> RepoSource is
     let query: int = string_find(clean, "?")
     if query >= 0 is clean = string_slice(clean, 0, query) end
     clean = strip_trailing_slashes(clean)
+
+    let file: string = file_url_of(clean)
+    if file != "" is
+        let mut pin: string = ""
+        if hash >= 0 is pin = string_slice(url, hash + 1, string_len(url)) end
+        return RepoSource { repo_url: url, branch: "", subdir: "", file: file, pin: pin }
+    end
 
     let markers: [string] = ["/-/tree/", "/src/branch/", "/tree/"]
     let mut i: int = 0
@@ -138,12 +163,92 @@ pub fn parse_source(raw_url: string) -> RepoSource is
                     branch = string_slice(rest, 0, slash)
                     subdir = strip_trailing_slashes(string_slice(rest, slash + 1, string_len(rest)))
                 end
-                return RepoSource { repo_url: head, branch: branch, subdir: subdir }
+                return RepoSource { repo_url: head, branch: branch, subdir: subdir, file: "", pin: "" }
             end
         end
         i += 1
     end
     return whole
+end
+
+;; Adres do pobrania, gdy `clean` wskazuje plik manifestu; inaczej "".
+;; `https://host/o/nazwa.hk` zostaje repozytorium (dwa segmenty).
+fn file_url_of(clean: string) -> string is
+    if !string_ends_with(clean, ".hk") is return "" end
+    let scheme_at: int = string_find(clean, "://")
+    let segs: [string] = string_split(string_slice(clean, scheme_at + 3, string_len(clean)), "/")
+    if array_len(segs) < 4 && !string_ends_with(clean, "/info.hk") is return "" end
+    if string_starts_with(clean, "https://github.com/") is
+        for marker in ["/blob/", "/raw/", "/tree/"] is
+            if string_contains(clean, marker) is
+                let raw: string = string_replace(clean, "https://github.com/", "https://raw.githubusercontent.com/")
+                return string_replace(raw, marker, "/")
+            end
+        end
+        return ""
+    end
+    if string_contains(clean, "/-/blob/") is return string_replace(clean, "/-/blob/", "/-/raw/") end
+    if string_contains(clean, "/src/branch/") is return string_replace(clean, "/src/branch/", "/raw/branch/") end
+    return clean
+end
+
+fn download_entry(src: RepoSource) -> error::HpmResult<string> is
+    let tmp: string = fs::temp_file("hpm-entry")
+    defer fs::remove(tmp)
+    let r: error::HpmResult<int> = utils::run_command("curl", ["-fsSL", "--proto", "=https", "--proto-redir", "=https",
+        "--tlsv1.2", "--max-filesize", "262144", "--retry", "2", "-o", tmp, src.file])
+    let mut ok: bool = false
+    match r is
+        HpmResult::Ok(code) => ok = code == 0
+        HpmResult::Err(_)   => is end
+    end
+    if !ok is return error::HpmResult::Err(error::HpmError::Network("Could not download " + src.file)) end
+    if src.pin != "" is
+        let hr: error::HpmResult<string> = utils::compute_file_hash(tmp)
+        match hr is
+            HpmResult::Err(e) => return error::HpmResult::Err(e)
+            HpmResult::Ok(h)  => is
+                if "sha256=" + h != string_lower(src.pin) is
+                    return error::HpmResult::Err(error::HpmError::Network(
+                        "SHA-256 mismatch for " + src.file + " (got " + h + ")"))
+                end
+            end
+        end
+    end
+    let content: string = fs::read(tmp)
+    if !string_contains(content, "[metadata]") || !string_contains(content, "[recipe]") is
+        return error::HpmResult::Err(error::HpmError::Manifest(
+            src.file + ": a single-file entry needs [metadata] and [recipe]; " +
+            "packages with contents/ or hooks/ must point to a directory or repository"))
+    end
+    return error::HpmResult::Ok(content)
+end
+
+;; Plik -> jednoplikowe repo git, żeby wersje, instalacja i `diff` działały
+;; tak samo jak dla pozostałych wpisów.
+fn materialize_file(repo_path: string, src: RepoSource) -> error::HpmResult<string> is
+    let content_r: error::HpmResult<string> = download_entry(src)
+    match content_r is
+        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Ok(content) => is
+            if fs::exists(repo_path) && !fs::exists(repo_path + "/.git/hpm-file") is fs::rmdir_all(repo_path) end
+            utils::mkdir_all(repo_path)
+            utils::run_command("git", ["-C", repo_path, "init", "-q"])
+            fs::write(repo_path + "/.git/hpm-file", src.file)
+            fs::write(repo_path + "/info.hk", content)
+            utils::run_command("git", ["-C", repo_path, "add", "-f", "info.hk"])
+            let r: error::HpmResult<int> = utils::run_command("git", ["-C", repo_path,
+                "-c", "user.name=hpm", "-c", "user.email=hpm@localhost", "-c", "commit.gpgsign=false",
+                "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "entry"])
+            match r is
+                HpmResult::Err(e) => return error::HpmResult::Err(e)
+                HpmResult::Ok(code) => is
+                    if code != 0 is return error::HpmResult::Err(error::HpmError::Git("Failed to store " + src.file)) end
+                end
+            end
+            return error::HpmResult::Ok(repo_path)
+        end
+    end
 end
 
 fn is_safe_branch(b: string) -> bool is
@@ -451,7 +556,7 @@ end
 fn available_versions_of(pkg_name: string, url: string, tip_version: string) -> [string] is
     let mut vers: [string] = get_local_versions(pkg_name, url)
     let src: RepoSource = parse_source(url)
-    if src.subdir == "" || tip_version == "" || tip_version == "unknown" is return vers end
+    if (src.subdir == "" && src.file == "") || tip_version == "" || tip_version == "unknown" is return vers end
     let mut i: int = 0
     while i < array_len(vers) is
         if vers[i] == tip_version is return vers end
@@ -548,6 +653,9 @@ pub fn clone_package_repo(name: string, url: string) -> error::HpmResult<string>
     end
     let src: RepoSource = parse_source(url)
     let repo_path: string = repos_dir() + "/" + name
+    if src.file != "" is return materialize_file(repo_path, src) end
+    ;; wpis zmienił się z pliku na repo — stary katalog nie ma czego pobierać
+    if fs::exists(repo_path + "/.git/hpm-file") is fs::rmdir_all(repo_path) end
     if fs::exists(repo_path) is
         ;; wpis w indeksie mógł od czasu klonowania wskazać inne repo
         utils::run_command("git", ["-C", repo_path, "remote", "set-url", "origin", src.repo_url])
@@ -608,6 +716,12 @@ end
 
 pub fn fetch_raw_file(url: string, filename: string) -> error::HpmResult<string> is
     let src: RepoSource = parse_source(url)
+    if src.file != "" is
+        if filename != "info.hk" is
+            return error::HpmResult::Err(error::HpmError::Network("Single-file entry has no " + filename))
+        end
+        return download_entry(src)
+    end
     let base: string = raw_base_url(src.repo_url)
     if base != "" is
         let mut branches: [string] = ["main", "master", "HEAD"]
@@ -732,11 +846,11 @@ pub fn repo_manager_load() -> error::HpmResult<RepoManager> is
                 HpmResult::Ok(_)  => is end
             end
         end
-        write("Index loaded from " + local_path + " (" + to_string(index_len(idx)) + " packages)")
+        writeln("Index loaded from " + local_path + " (" + to_string(index_len(idx)) + " packages)")
         return error::HpmResult::Ok(RepoManager { index: idx })
     end
 
-    write("Downloading package index...")
+    writeln("Downloading package index...")
     let resp: utils::HttpResponse = utils::http_get(url)
     if resp.status < 200 || resp.status >= 300 is
         let why: string = if resp.status == 0 then resp.body else "HTTP " + to_string(resp.status)
@@ -750,7 +864,7 @@ pub fn repo_manager_load() -> error::HpmResult<RepoManager> is
             HpmResult::Ok(_)  => is end
         end
     end
-    write("Index loaded (" + to_string(index_len(idx)) + " packages)")
+    writeln("Index loaded (" + to_string(index_len(idx)) + " packages)")
     return error::HpmResult::Ok(RepoManager { index: idx })
 end
 
