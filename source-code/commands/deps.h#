@@ -1,10 +1,12 @@
+using: 2027
+
 mod colors
 mod error
 mod repo
 mod utils
 mod manifest
 
-use "std -> fmt" from "fmt"
+get [std::fmt] from [*]
 
 struct StackItem is
     pub pkg:   string
@@ -14,7 +16,7 @@ end
 
 pub fn deps(spec: string) -> error::HpmResult<bool> is
     if spec == "" is
-        write(fmt::red("✗") + " Usage: hpm deps <package>[@<version>]")
+        writeln(fmt::red("✗") + " Usage: hpm deps <package>[@<version>]")
         exit(1)
     end
     let parts: [string] = string_split(spec, "@")
@@ -31,7 +33,7 @@ pub fn deps(spec: string) -> error::HpmResult<bool> is
                     pkg_name + "' not found. Run `hpm refresh` first."))
                 HpmResult::Ok(versions) => is
                     if array_len(versions) == 0 is
-                        write("⚠ No versions found for '" + pkg_name + "'. Run " + fmt::dim("hpm install") + " to clone repo.")
+                        writeln("⚠ No versions found for '" + pkg_name + "'. Run " + fmt::dim("hpm install") + " to clone repo.")
                         return error::HpmResult::Ok(true)
                     end
 
@@ -114,13 +116,13 @@ pub fn deps(spec: string) -> error::HpmResult<bool> is
                         end
                     end
 
-                    write("→ Dependency tree for " + colors::white(pkg_name) + "@" + fmt::red(chosen_ver) + ":\n")
+                    writeln("→ Dependency tree for " + colors::white(pkg_name) + "@" + fmt::red(chosen_ver) + ":\n")
                     let mut oi: int = 0
                     while oi < array_len(output) is
-                        write(output[oi])
+                        writeln(output[oi])
                         oi += 1
                     end
-                    write("")
+                    writeln("")
                     return error::HpmResult::Ok(true)
                 end
             end
