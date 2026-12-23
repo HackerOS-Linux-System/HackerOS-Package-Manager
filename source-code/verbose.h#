@@ -1,4 +1,6 @@
-use "std -> env" from "env"
+using: 2027
+
+get [std::env] from [*]
 
 fn flag_key() -> string is
     return "__HPM_VERBOSE__"
@@ -22,6 +24,6 @@ end
 ;; cała reszta wyjścia diagnostycznego hpm.
 pub fn vlog(msg: string) is
     if is_verbose() is
-        write("[verbose] " + msg)
+        writeln("[verbose] " + msg)
     end
 end
