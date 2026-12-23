@@ -1,13 +1,36 @@
+using: 2027
+
 mod error
 mod verbose
 
-use "std -> fs"     from "fs"
-use "std -> path"   from "path"
-use "std -> crypto" from "crypto"
-use "std -> sort"   from "sort"
-use "std -> env"    from "env"
-use "std -> fmt"    from "fmt"
-use "std -> io"     from "io"
+get [std::fs] from [*]
+get [std::path] from [*]
+get [std::crypto] from [*]
+get [std::sort] from [*]
+get [std::env] from [*]
+get [std::fmt] from [*]
+get [std::io] from [*]
+
+;; SHA-256 strumieniowo (64 KiB naraz). `crypto::sha256_bytes` trzymał cały plik
+;; jako tablicę liczb i przy kilkunastu MB wyczerpywał pamięć.
+extern static [c, "nettle"] is
+    include "stdio.h"
+    include "nettle/sha2.h"
+
+    fn file_sha256(path: string) -> string = "{
+        static char hex[65]; hex[0] = 0;
+        FILE* f = fopen(path, \"rb\");
+        if (!f) return (const char*)hex;
+        struct sha256_ctx ctx; nettle_sha256_init(&ctx);
+        unsigned char buf[65536], out[SHA256_DIGEST_SIZE]; size_t n;
+        while ((n = fread(buf, 1, sizeof buf, f)) > 0) nettle_sha256_update(&ctx, n, buf);
+        int bad = ferror(f); fclose(f);
+        if (bad) return (const char*)hex;
+        nettle_sha256_digest(&ctx, SHA256_DIGEST_SIZE, out);
+        for (int i = 0; i < SHA256_DIGEST_SIZE; i++) snprintf(hex + 2 * i, 3, \"%02x\", out[i]);
+        return (const char*)hex;
+    }"
+end
 
 extern static [c] is
     fn open(path: string, flags: i32, mode: i32) -> i32
@@ -89,8 +112,9 @@ pub fn compute_file_hash(path: string) -> error::HpmResult<string> is
     if !fs::exists(path) is
         return error::HpmResult::Err(error::HpmError::Io("file not found: " + path))
     end
-    let data: bytes = fs::read_bytes(path)
-    return error::HpmResult::Ok(crypto::sha256_bytes(data))
+    let sum: string = file_sha256(path)
+    if sum == "" is return error::HpmResult::Err(error::HpmError::Io("cannot read: " + path)) end
+    return error::HpmResult::Ok(sum)
 end
 
 ;; Odpowiednik `compute_dir_hash`: hashuje w kolejności posortowanej
@@ -121,8 +145,8 @@ pub fn compute_dir_hash(dir: string) -> error::HpmResult<string> is
         let f: string = files[i]
         if fs::is_file(f) is
             let rel: string = relative_to(dir, f)
-            let data: bytes = fs::read_bytes(f)
-            combined = combined + rel + ":" + crypto::sha256_bytes(data) + "\n"
+            let sum: string = file_sha256(f)
+            combined = combined + rel + ":" + sum + "\n"
         end
         i += 1
     end
@@ -417,7 +441,7 @@ pub fn ensure_deb_packages(packages: [string]) -> error::HpmResult<bool> is
 
     if array_len(missing) == 0 is return error::HpmResult::Ok(true) end
 
-    write(fmt::yellow("The following system (.deb) packages are required: " + missing.join(", ")))
+    writeln(fmt::yellow("The following system (.deb) packages are required: " + missing.join(", ")))
     let answer: string = io::read_line("Install them now with apt-get? [Y/n] ")
     let a: string = string_lower(string_trim(answer))
     if a == "n" || a == "no" is
