@@ -1,3 +1,5 @@
+using: 2027
+
 mod error
 mod state
 mod manifest
@@ -6,8 +8,8 @@ mod squash
 mod paths
 mod installer
 
-use "std -> fs"  from "fs"
-use "std -> fmt" from "fmt"
+get [std::fs] from [*]
+get [std::fmt] from [*]
 
 pub fn run(package_spec: string, bin: string, extra_args: [string]) -> error::HpmResult<bool> is
     let parts: [string] = string_split(package_spec, "@")
