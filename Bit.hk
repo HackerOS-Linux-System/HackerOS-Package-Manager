@@ -1,6 +1,6 @@
 [package]
 -> name        => hpm
--> version     => 1.0.0
+-> version     => 1.1.0
 -> description => HackerOS Package Manager — zarzadzanie pakietami bez roota
 -> authors     => ["HackerOS Team <hackeros068@gmail.com>"]
 -> license     => GPL-3.0
@@ -11,9 +11,12 @@
 
 [build]
 -> link => static
--> native          => make -C native
--> native-lib-path => native/build
--> native-skip-if  => native/build/libhpm_native.a
+-> native          => sh scripts/fetch-wren.sh
+-> native-lib-path => cache/wren
+-> native-skip-if  => cache/wren/libwren.a
+
+[edition]
+-> edition   => 2027
 
 [default-build]
 -> profile => release
@@ -33,6 +36,6 @@
 -> install-local
 --> run => install -Dm755 cache/build/release/hpm /usr/bin/hpm
 --> description => Install the release binary to /usr/bin
--> native-test
---> run => make -C native check
---> description => Self-tests of the static native layer (squashfs, Wren hooks, archives)
+-> self-test
+--> run => cache/build/release/hpm dev test
+--> description => hpm self-tests
