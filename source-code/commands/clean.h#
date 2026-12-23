@@ -1,3 +1,5 @@
+using: 2027
+
 mod colors
 mod error
 mod state
@@ -5,10 +7,10 @@ mod squash
 mod paths
 mod utils
 
-use "std -> fs"  from "fs"
-use "std -> fmt" from "fmt"
-use "std -> io"  from "io"
-use "std -> env" from "env"
+get [std::fs] from [*]
+get [std::fmt] from [*]
+get [std::io] from [*]
+get [std::env] from [*]
 
 pub fn clean_cache() -> error::HpmResult<bool> is
     return clean_internal(false)
@@ -81,7 +83,7 @@ fn clean_internal(also_store: bool) -> error::HpmResult<bool> is
         end
     end
     if removed_staging > 0 is
-        write(fmt::red("✔") + " Cleaned " + to_string(removed_staging) + " leftover staging dir(s) (from interrupted installs).")
+        writeln(fmt::red("✔") + " Cleaned " + to_string(removed_staging) + " leftover staging dir(s) (from interrupted installs).")
     end
 
     if also_store is
@@ -99,9 +101,9 @@ fn clean_internal(also_store: bool) -> error::HpmResult<bool> is
     end
 
     if removed_repos == 0 && removed_files == 0 && removed_staging == 0 && !also_store is
-        write(fmt::red("✔") + " Cache is already empty.")
+        writeln(fmt::red("✔") + " Cache is already empty.")
     else is
-        write(fmt::red("✔") + " Cleaned: " + to_string(removed_repos) + " git repo(s), " +
+        writeln(fmt::red("✔") + " Cleaned: " + to_string(removed_repos) + " git repo(s), " +
             to_string(removed_files) + " file(s) — " + human_bytes(freed_bytes) + " freed.")
     end
     return error::HpmResult::Ok(true)
@@ -152,26 +154,26 @@ fn clean_old_store_versions(initial_state: state::State) -> error::HpmResult<int
     end
 
     if array_len(to_remove) == 0 is
-        write(fmt::red("✔") + " No old package versions in store.")
+        writeln(fmt::red("✔") + " No old package versions in store.")
         return error::HpmResult::Ok(0)
     end
 
     let mut total_size: int = 0
-    write("→ Old package versions to remove:\n")
+    writeln("→ Old package versions to remove:\n")
     let mut ti: int = 0
     while ti < array_len(to_remove) is
         let c: RemovalCandidate = to_remove[ti]
         total_size = total_size + c.size_bytes
-        write("  – " + colors::white(c.pkg) + "@" + c.ver + "  " + fmt::dim(human_bytes(c.size_bytes)))
+        writeln("  – " + colors::white(c.pkg) + "@" + c.ver + "  " + fmt::dim(human_bytes(c.size_bytes)))
         ti += 1
     end
-    write("")
-    write("  Total: " + fmt::dim(human_bytes(total_size)))
-    write("")
+    writeln("")
+    writeln("  Total: " + fmt::dim(human_bytes(total_size)))
+    writeln("")
 
     let answer: string = io::read_line("Remove " + to_string(array_len(to_remove)) + " old version(s)? [y/N] ")
     if string_lower(string_trim(answer)) != "y" is
-        write("→ Aborted.")
+        writeln("→ Aborted.")
         return error::HpmResult::Ok(0)
     end
 
@@ -185,7 +187,7 @@ fn clean_old_store_versions(initial_state: state::State) -> error::HpmResult<int
         squash::remove_sidecar(ver_dir)
         s = state::remove_package_version(s, c.pkg, c.ver)
         freed = freed + c.size_bytes
-        write("  ✔ Removed " + colors::white(c.pkg) + "@" + c.ver)
+        writeln("  ✔ Removed " + colors::white(c.pkg) + "@" + c.ver)
         ri += 1
     end
 
@@ -196,7 +198,7 @@ fn clean_old_store_versions(initial_state: state::State) -> error::HpmResult<int
             HpmResult::Ok(_)  => is end
         end
     end
-    write("\n✔ Removed " + to_string(array_len(to_remove)) + " old version(s), freed " + human_bytes(freed) + ".")
+    writeln("\n✔ Removed " + to_string(array_len(to_remove)) + " old version(s), freed " + human_bytes(freed) + ".")
     return error::HpmResult::Ok(freed)
 end
 
