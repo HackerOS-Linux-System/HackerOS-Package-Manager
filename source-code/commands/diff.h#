@@ -1,3 +1,5 @@
+using: 2027
+
 mod colors
 mod error
 mod state
@@ -7,14 +9,14 @@ mod squash
 mod paths
 mod utils
 
-use "std -> fs"     from "fs"
-use "std -> fmt"    from "fmt"
-use "std -> crypto" from "crypto"
+get [std::fs] from [*]
+get [std::fmt] from [*]
+get [std::crypto] from [*]
 
 pub fn diff(args: [string]) -> error::HpmResult<bool> is
     if array_len(args) < 2 is
-        write(fmt::red("✗") + " Usage: hpm diff <package> <ver1> [<ver2>]")
-        write("  If ver2 is omitted, compares ver1 against currently installed version.")
+        writeln(fmt::red("✗") + " Usage: hpm diff <package> <ver1> [<ver2>]")
+        writeln("  If ver2 is omitted, compares ver1 against currently installed version.")
         exit(1)
     end
 
@@ -36,7 +38,7 @@ pub fn diff(args: [string]) -> error::HpmResult<bool> is
                 end
             end
 
-            write("→ Comparing " + fmt::bold(colors::white(pkg_name)) + "  " + fmt::dim(ver1) + " ↔ " + fmt::red(ver2) + "\n")
+            writeln("→ Comparing " + fmt::bold(colors::white(pkg_name)) + "  " + fmt::dim(ver1) + " ↔ " + fmt::red(ver2) + "\n")
 
             let path1: string = paths::store_path() + pkg_name + "/" + ver1
             let path2: string = paths::store_path() + pkg_name + "/" + ver2
@@ -46,10 +48,10 @@ pub fn diff(args: [string]) -> error::HpmResult<bool> is
             if in_store2 is squash::ensure_mounted(path2) end
 
             if !in_store1 || !in_store2 is
-                write("→ One or both versions not in local store — fetching from repo...")
+                writeln("→ One or both versions not in local store — fetching from repo...")
             end
 
-            write(colors::bold_underline("Manifest changes:"))
+            writeln(colors::bold_underline("Manifest changes:"))
 
             let rm_r: error::HpmResult<repo::RepoManager> = repo::repo_manager_load()
             let mut have_m1: bool = false
@@ -92,44 +94,44 @@ pub fn diff(args: [string]) -> error::HpmResult<bool> is
             if have_m1 && have_m2 is
                 diff_manifests(m1, m2, ver1, ver2)
             elsif !have_m1 && have_m2 is
-                write("  ⚠ Version " + ver1 + " manifest not available")
+                writeln("  ⚠ Version " + ver1 + " manifest not available")
             elsif have_m1 && !have_m2 is
-                write("  ⚠ Version " + ver2 + " manifest not available")
+                writeln("  ⚠ Version " + ver2 + " manifest not available")
             else is
-                write("  ⚠ Neither version manifest available locally")
+                writeln("  ⚠ Neither version manifest available locally")
             end
 
             if in_store1 && in_store2 is
-                write("")
-                write(colors::bold_underline("File changes:"))
+                writeln("")
+                writeln(colors::bold_underline("File changes:"))
                 diff_files(path1, path2, ver1, ver2)
             elsif !in_store1 && !in_store2 is
-                write("")
-                write(fmt::dim("→ Install both versions to compare files:"))
-                write("  hpm install " + pkg_name + "@" + ver1)
-                write("  hpm install " + pkg_name + "@" + ver2)
+                writeln("")
+                writeln(fmt::dim("→ Install both versions to compare files:"))
+                writeln("  hpm install " + pkg_name + "@" + ver1)
+                writeln("  hpm install " + pkg_name + "@" + ver2)
             else is
                 let missing: string = if !in_store1 then ver1 else ver2
-                write("")
-                write(fmt::dim("→ Version " + missing + " not in store — file diff unavailable."))
-                write("  Install it to compare: " + fmt::dim("hpm install " + pkg_name + "@" + missing))
+                writeln("")
+                writeln(fmt::dim("→ Version " + missing + " not in store — file diff unavailable."))
+                writeln("  Install it to compare: " + fmt::dim("hpm install " + pkg_name + "@" + missing))
             end
 
-            write("")
-            write(colors::bold_underline("Checksums:"))
+            writeln("")
+            writeln(colors::bold_underline("Checksums:"))
             let idx1: int = state::find_index(s.packages, pkg_name, ver1)
             let idx2: int = state::find_index(s.packages, pkg_name, ver2)
             if idx1 >= 0 && idx2 >= 0 is
                 let c1: string = short16(s.packages[idx1].checksum)
                 let c2: string = short16(s.packages[idx2].checksum)
-                write("  " + fmt::dim(ver1) + " " + fmt::dim("→") + " " + fmt::dim(c1))
-                write("  " + fmt::red(ver2) + " " + fmt::dim("→") + " " + fmt::dim(c2))
-                if c1 == c2 is write("  → Contents appear identical.") end
+                writeln("  " + fmt::dim(ver1) + " " + fmt::dim("→") + " " + fmt::dim(c1))
+                writeln("  " + fmt::red(ver2) + " " + fmt::dim("→") + " " + fmt::dim(c2))
+                if c1 == c2 is writeln("  → Contents appear identical.") end
             else is
-                write("  → Checksum data not available for one or both versions.")
+                writeln("  → Checksum data not available for one or both versions.")
             end
 
-            write("")
+            writeln("")
             return error::HpmResult::Ok(true)
         end
     end
@@ -144,19 +146,19 @@ fn diff_manifests(old: manifest::Manifest, new_m: manifest::Manifest, ver1: stri
     let mut any_change: bool = false
 
     if old.version != new_m.version is
-        write("  ~ " + pad("version:", 16) + " " + fmt::dim(old.version) + " → " + colors::white(new_m.version))
+        writeln("  ~ " + pad("version:", 16) + " " + fmt::dim(old.version) + " → " + colors::white(new_m.version))
         any_change = true
     end
     if old.authors != new_m.authors is
-        write("  ~ " + pad("authors:", 16) + " " + fmt::dim(old.authors) + " → " + colors::white(new_m.authors))
+        writeln("  ~ " + pad("authors:", 16) + " " + fmt::dim(old.authors) + " → " + colors::white(new_m.authors))
         any_change = true
     end
     if old.license != new_m.license is
-        write("  ~ " + pad("license:", 16) + " " + fmt::dim(old.license) + " → " + colors::white(new_m.license))
+        writeln("  ~ " + pad("license:", 16) + " " + fmt::dim(old.license) + " → " + colors::white(new_m.license))
         any_change = true
     end
     if old.summary != new_m.summary is
-        write("  ~ " + pad("summary:", 16) + " " + fmt::dim(old.summary) + " → " + colors::white(new_m.summary))
+        writeln("  ~ " + pad("summary:", 16) + " " + fmt::dim(old.summary) + " → " + colors::white(new_m.summary))
         any_change = true
     end
 
@@ -180,14 +182,14 @@ fn diff_manifests(old: manifest::Manifest, new_m: manifest::Manifest, ver1: stri
             let v1: string = manifest::osm_get(old.deps, dep)
             let v2: string = manifest::osm_get(new_m.deps, dep)
             if v1 != v2 is
-                write("  ~ dep " + pad(dep, 16) + " " + fmt::dim(v1) + " → " + colors::white(v2))
+                writeln("  ~ dep " + pad(dep, 16) + " " + fmt::dim(v1) + " → " + colors::white(v2))
                 any_change = true
             end
         elsif !has1 && has2 is
-            write("  + dep " + pad(dep, 16) + " " + fmt::red(manifest::osm_get(new_m.deps, dep)) + " (new dependency)")
+            writeln("  + dep " + pad(dep, 16) + " " + fmt::red(manifest::osm_get(new_m.deps, dep)) + " (new dependency)")
             any_change = true
         elsif has1 && !has2 is
-            write("  − dep " + pad(dep, 16) + " " + fmt::red(manifest::osm_get(old.deps, dep)) + " (removed dependency)")
+            writeln("  − dep " + pad(dep, 16) + " " + fmt::red(manifest::osm_get(old.deps, dep)) + " (removed dependency)")
             any_change = true
         end
         d += 1
@@ -196,7 +198,7 @@ fn diff_manifests(old: manifest::Manifest, new_m: manifest::Manifest, ver1: stri
     let mut bi: int = 0
     while bi < array_len(new_m.bins) is
         if !contains_str(old.bins, new_m.bins[bi]) is
-            write("  + bin " + pad(new_m.bins[bi], 16) + " (new binary)")
+            writeln("  + bin " + pad(new_m.bins[bi], 16) + " (new binary)")
             any_change = true
         end
         bi += 1
@@ -204,7 +206,7 @@ fn diff_manifests(old: manifest::Manifest, new_m: manifest::Manifest, ver1: stri
     let mut bj: int = 0
     while bj < array_len(old.bins) is
         if !contains_str(new_m.bins, old.bins[bj]) is
-            write("  − bin " + pad(old.bins[bj], 16) + " (removed binary)")
+            writeln("  − bin " + pad(old.bins[bj], 16) + " (removed binary)")
             any_change = true
         end
         bj += 1
@@ -213,7 +215,7 @@ fn diff_manifests(old: manifest::Manifest, new_m: manifest::Manifest, ver1: stri
     let mut ti: int = 0
     while ti < array_len(new_m.tags) is
         if !contains_str(old.tags, new_m.tags[ti]) is
-            write("  + tag @" + new_m.tags[ti])
+            writeln("  + tag @" + new_m.tags[ti])
             any_change = true
         end
         ti += 1
@@ -221,23 +223,23 @@ fn diff_manifests(old: manifest::Manifest, new_m: manifest::Manifest, ver1: stri
     let mut tj: int = 0
     while tj < array_len(old.tags) is
         if !contains_str(new_m.tags, old.tags[tj]) is
-            write("  − tag @" + old.tags[tj])
+            writeln("  − tag @" + old.tags[tj])
             any_change = true
         end
         tj += 1
     end
 
     if old.sandbox.network != new_m.sandbox.network is
-        write("  ~ sandbox.network " + fmt::dim(to_string(old.sandbox.network)) + " → " + colors::white(to_string(new_m.sandbox.network)))
+        writeln("  ~ sandbox.network " + fmt::dim(to_string(old.sandbox.network)) + " → " + colors::white(to_string(new_m.sandbox.network)))
         any_change = true
     end
     if old.sandbox.gui != new_m.sandbox.gui is
-        write("  ~ sandbox.gui " + fmt::dim(to_string(old.sandbox.gui)) + " → " + colors::white(to_string(new_m.sandbox.gui)))
+        writeln("  ~ sandbox.gui " + fmt::dim(to_string(old.sandbox.gui)) + " → " + colors::white(to_string(new_m.sandbox.gui)))
         any_change = true
     end
 
     if !any_change is
-        write("  → No manifest changes between " + fmt::dim(ver1) + " and " + fmt::red(ver2))
+        writeln("  → No manifest changes between " + fmt::dim(ver1) + " and " + fmt::red(ver2))
     end
 end
 
@@ -313,17 +315,17 @@ fn diff_files(path1: string, path2: string, ver1: string, ver2: string) is
 
     let mut any_change: bool = false
     let mut ai: int = 0
-    while ai < array_len(added) is write("  + " + added[ai]) any_change = true ai += 1 end
+    while ai < array_len(added) is writeln("  + " + added[ai]) any_change = true ai += 1 end
     let mut ri: int = 0
-    while ri < array_len(removed) is write("  − " + removed[ri]) any_change = true ri += 1 end
+    while ri < array_len(removed) is writeln("  − " + removed[ri]) any_change = true ri += 1 end
     let mut ci: int = 0
-    while ci < array_len(changed) is write("  ~ " + changed[ci]) any_change = true ci += 1 end
+    while ci < array_len(changed) is writeln("  ~ " + changed[ci]) any_change = true ci += 1 end
 
     if !any_change is
-        write("  → Files identical between " + fmt::dim(ver1) + " and " + fmt::red(ver2))
+        writeln("  → Files identical between " + fmt::dim(ver1) + " and " + fmt::red(ver2))
     else is
-        write("")
-        write("  " + fmt::bold("Summary:") + " " + fmt::red(to_string(array_len(added))) + " added  " +
+        writeln("")
+        writeln("  " + fmt::bold("Summary:") + " " + fmt::red(to_string(array_len(added))) + " added  " +
             fmt::red(to_string(array_len(removed))) + " removed  " + fmt::dim(to_string(array_len(changed))) + " modified")
     end
 end
