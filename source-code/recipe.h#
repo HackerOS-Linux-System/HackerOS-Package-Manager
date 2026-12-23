@@ -1,0 +1,426 @@
+using: 2027
+
+;; Receptury: deklaratywna sekcja [recipe] w info.hk (zastępuje `hacker unpack/pack`).
+;; Bez powłoki i bez skryptów instalacyjnych. Wszystko, co hpm sam DODA, trafia
+;; do pokwitowania `db/receipts/<pakiet>`, a `hpm remove` cofa tylko to.
+;;
+;;   unavailable  => powód                       pakietu nie da się zainstalować
+;;   asset.N      => "URL SHA256 CEL"            plik do contents/ (SHA-256 obowiązkowe)
+;;   git.N        => "URL TAG PODKATALOG CEL"
+;;   flatpak      => id, id                      flatpak --user (flathub)
+;;   box_packages => pkg, pkg                    pacman w rootless distroboxie
+;;   box_export   => bin, bin                    -> ~/.local/bin
+;;   box / box_image / box_privileged            domyślnie hpm-dev / archlinux / false
+;;   session.N    => "Nazwa_Sesji [cmd..] bin/x" sesja Wayland, SYSTEM (pyta)
+;;   apt          => pkg                         SYSTEM (pyta)
+;;   system.N     => "SRC /etc|/usr/..."         SYSTEM (pyta)
+;;   service      => jednostka.service           SYSTEM (pyta)
+;;   config.N     => "SRC ~/ścieżka"             nie nadpisuje istniejącego pliku
+;;   init         => "bin/prog arg"              jednorazowo po instalacji
+
+mod error
+mod utils
+mod paths
+mod hk_parser
+
+get [std::fs] from [*]
+get [std::env] from [*]
+get [std::io] from [*]
+get [std::fmt] from [*]
+
+pub struct Recipe is
+    pub present: bool
+    pub node:    hk_parser::HkNode
+end
+
+pub fn load(pkg_dir: string) -> Recipe is
+    let p: string = pkg_dir + "/info.hk"
+    if !fs::exists(p) is return Recipe { present: false, node: hk_parser::node_map() } end
+    let root: hk_parser::HkNode = hk_parser::parse_hk(fs::read(p))
+    return Recipe { present: hk_parser::node_has(root, "recipe"), node: hk_parser::node_get(root, "recipe") }
+end
+
+fn fail(msg: string) -> error::HpmResult<bool> is
+    return error::HpmResult::Err(error::HpmError::Manifest(msg))
+end
+
+fn list(r: Recipe, key: string) -> [string] is
+    return hk_parser::node_get_string_list(r.node, key)
+end
+
+fn entries(r: Recipe, key: string) -> [string] is
+    let mut out: [string] = []
+    if !hk_parser::node_has(r.node, key) is return out end
+    let n: hk_parser::HkNode = hk_parser::node_get(r.node, key)
+    for i in 0..array_len(n.vals) is
+        out = array_push(out, n.vals[i].str_val)
+    end
+    return out
+end
+
+fn words(s: string) -> [string] is
+    let mut out: [string] = []
+    for w in string_split(s, " ") is
+        if w != "" is out = array_push(out, w) end
+    end
+    return out
+end
+
+;; Wartości z manifestu nie mogą wyglądać jak opcje ani wychodzić z katalogu.
+fn safe_token(s: string) -> bool is
+    return s != "" && !string_starts_with(s, "-") && !string_contains(s, "..") && !string_contains(s, " ")
+end
+
+fn safe_rel(s: string) -> bool is
+    return safe_token(s) && !string_starts_with(s, "/")
+end
+
+fn run(cmd: string, args: [string]) -> bool is
+    let r: error::HpmResult<int> = utils::run_command(cmd, args)
+    match r is
+        HpmResult::Ok(code) => return code == 0
+        HpmResult::Err(_)   => return false
+    end
+end
+
+fn must(cmd: string, args: [string]) -> error::HpmResult<bool> is
+    if run(cmd, args) is return error::HpmResult::Ok(true) end
+    return fail(cmd + " " + args.join(" ") + " failed")
+end
+
+fn parent(p: string) -> string is
+    let parts: [string] = string_split(p, "/")
+    return utils::array_slice(parts, 0, array_len(parts) - 1).join("/")
+end
+
+fn ask(question: string) -> bool is
+    if env::get_or("HPM_YES", "") == "1" is return true end
+    let a: string = string_lower(string_trim(io::read_line(question + " [y/N] ")))
+    return a == "y" || a == "yes" || a == "t" || a == "tak"
+end
+
+fn need(tool: string) -> error::HpmResult<bool> is
+    if utils::command_exists(tool) is return error::HpmResult::Ok(true) end
+    return fail("'" + tool + "' is required by this package but is not installed")
+end
+
+;; ── Etap 1: pobranie plików do <src>/contents ────────────────────────
+
+fn fetch_asset(spec: string, contents: string) -> error::HpmResult<bool> is
+    let w: [string] = words(spec)
+    if array_len(w) != 3 || !string_starts_with(w[0], "https://") || !safe_rel(w[2]) is
+        return fail("bad asset entry: " + spec)
+    end
+    if string_len(w[1]) != 64 is return fail("asset without a SHA-256 checksum: " + w[0]) end
+    let dest: string = contents + "/" + w[2]
+    utils::mkdir_all(parent(dest))
+    writeln("  → Downloading " + fmt::dim(w[0]))
+    let ok: bool = run("curl", ["-fL", "--proto", "=https", "--tlsv1.2", "--retry", "3", "--progress-bar", "-o", dest, w[0]])
+    if !ok is return fail("download failed: " + w[0]) end
+    let hr: error::HpmResult<string> = utils::compute_file_hash(dest)
+    match hr is
+        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Ok(h)  => is
+            if h != string_lower(w[1]) is
+                fs::remove(dest)
+                return fail("SHA-256 mismatch for " + w[0] + "\n  expected " + w[1] + "\n  got      " + h)
+            end
+        end
+    end
+    writeln("  ✔ SHA-256 verified: " + w[2])
+    if string_starts_with(w[2], "bin/") is utils::make_executable(dest) end
+    return error::HpmResult::Ok(true)
+end
+
+fn fetch_git(spec: string, contents: string) -> error::HpmResult<bool> is
+    let w: [string] = words(spec)
+    if array_len(w) != 4 || !string_starts_with(w[0], "https://") || !safe_token(w[1]) || !safe_rel(w[2]) || !safe_rel(w[3]) is
+        return fail("bad git entry: " + spec)
+    end
+    let tmp: string = contents + "/.git-fetch"
+    defer fs::rmdir_all(tmp)
+    if !run("git", ["-c", "advice.detachedHead=false", "clone", "-q", "--depth", "1", "--branch", w[1], w[0], tmp]) is
+        return fail("git clone failed: " + w[0])
+    end
+    utils::mkdir_all(contents + "/" + w[3])
+    return utils::copy_dir_all(tmp + "/" + w[2], contents + "/" + w[3])
+end
+
+pub fn prepare(r: Recipe, src_dir: string) -> error::HpmResult<bool> is
+    let why: string = hk_parser::node_get_str(r.node, "unavailable")
+    if why != "" is return fail("this package is not installable yet: " + why) end
+    if array_len(list(r, "flatpak")) > 0 is
+        match need("flatpak") is
+            HpmResult::Err(e) => return error::HpmResult::Err(e)
+            HpmResult::Ok(_)  => is end
+        end
+    end
+    if array_len(list(r, "box_packages")) > 0 || hk_parser::node_get_str(r.node, "box") != "" is
+        match need("distrobox") is
+            HpmResult::Err(e) => return error::HpmResult::Err(e)
+            HpmResult::Ok(_)  => is end
+        end
+    end
+    let contents: string = src_dir + "/contents"
+    utils::mkdir_all(contents)
+    for a in entries(r, "asset") is
+        match fetch_asset(a, contents) is
+            HpmResult::Err(e) => return error::HpmResult::Err(e)
+            HpmResult::Ok(_)  => is end
+        end
+    end
+    for g in entries(r, "git") is
+        match fetch_git(g, contents) is
+            HpmResult::Err(e) => return error::HpmResult::Err(e)
+            HpmResult::Ok(_)  => is end
+        end
+    end
+    return error::HpmResult::Ok(true)
+end
+
+;; ── Pokwitowanie ─────────────────────────────────────────────────────
+
+fn receipt_path(pkg: string) -> string is
+    let dir: string = paths::db_dir() + "/receipts"
+    utils::mkdir_all(dir)
+    return dir + "/" + pkg
+end
+
+fn record(pkg: string, kind: string, value: string) is
+    fs::append(receipt_path(pkg), kind + "\t" + value + "\n")
+end
+
+;; ── Etap 2: akcje poza store ─────────────────────────────────────────
+
+fn do_flatpak(pkg: string, ids: [string]) -> error::HpmResult<bool> is
+    if array_len(ids) == 0 is return error::HpmResult::Ok(true) end
+    match must("flatpak", ["remote-add", "--user", "--if-not-exists", "flathub", "https://dl.flathub.org/repo/flathub.flatpakrepo"]) is
+        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Ok(_)  => is end
+    end
+    for id in ids is
+        if !safe_token(id) is return fail("bad flatpak id: " + id) end
+        if run("flatpak", ["info", id]) is
+            writeln("  ℹ already installed (hpm will not remove it): " + id)
+        else is
+            match must("flatpak", ["install", "--user", "-y", "--noninteractive", "flathub", id]) is
+                HpmResult::Err(e) => return error::HpmResult::Err(e)
+                HpmResult::Ok(_)  => record(pkg, "flatpak", id)
+            end
+        end
+    end
+    return error::HpmResult::Ok(true)
+end
+
+fn do_box(pkg: string, r: Recipe) -> error::HpmResult<bool> is
+    let pkgs: [string] = list(r, "box_packages")
+    if array_len(pkgs) == 0 && hk_parser::node_get_str(r.node, "box") == "" is return error::HpmResult::Ok(true) end
+    let mut box: string = hk_parser::node_get_str(r.node, "box")
+    if box == "" is box = "hpm-dev" end
+    let mut image: string = hk_parser::node_get_str(r.node, "box_image")
+    if image == "" is image = "docker.io/library/archlinux:latest" end
+    if !safe_token(box) || !safe_token(image) is return fail("bad box definition") end
+    if !run("distrobox", ["enter", box, "--", "true"]) is
+        let mut create: [string] = ["create", "--yes", "--name", box, "--image", image]
+        if hk_parser::node_get_bool(r.node, "box_privileged") is
+            writeln("  " + fmt::yellow("⚠ container '" + box + "' is created with --privileged"))
+            if !ask("  Create it?") is return fail("privileged container declined") end
+            create = array_push(create, "--additional-flags")
+            create = array_push(create, "--privileged")
+        end
+        match must("distrobox", create) is
+            HpmResult::Err(e) => return error::HpmResult::Err(e)
+            HpmResult::Ok(_)  => record(pkg, "box", box)
+        end
+    end
+    if array_len(pkgs) == 0 is return error::HpmResult::Ok(true) end
+    let mut args: [string] = ["enter", box, "--", "sudo", "pacman", "-Syu", "--needed", "--noconfirm"]
+    for p in pkgs is
+        if !safe_token(p) is return fail("bad package name: " + p) end
+        args = array_push(args, p)
+    end
+    match must("distrobox", args) is
+        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Ok(_)  => is end
+    end
+    for b in list(r, "box_export") is
+        if !safe_token(b) || string_contains(b, "/") is return fail("bad export: " + b) end
+        if fs::exists(paths::bin_dir() + "/" + b) is
+            writeln("  ⚠ ~/.local/bin/" + b + " already exists — not overwritten")
+        elsif run("distrobox", ["enter", box, "--", "distrobox-export", "--bin", "/usr/bin/" + b, "--export-path", paths::bin_dir()]) is
+            record(pkg, "export", box + " " + b)
+        else is
+            writeln("  ⚠ could not export " + b)
+        end
+    end
+    return error::HpmResult::Ok(true)
+end
+
+fn source_path(src: string, dest_dir: string) -> string is
+    if string_starts_with(src, "/") is return src end
+    return dest_dir + "/" + src
+end
+
+fn system_dest_ok(d: string) -> bool is
+    if string_contains(d, "..") is return false end
+    for prefix in ["/etc/systemd/system/", "/usr/share/wayland-sessions/", "/usr/share/applications/", "/usr/local/"] is
+        if string_starts_with(d, prefix) is return true end
+    end
+    return false
+end
+
+;; Generuje <store>/share/<pakiet>.desktop dla menedżera logowania.
+fn sessions(pkg: string, r: Recipe, dest_dir: string) -> [string] is
+    let mut files: [string] = []
+    for spec in entries(r, "session") is
+        let w: [string] = words(spec)
+        if array_len(w) < 2 || !safe_rel(w[array_len(w) - 1]) is continue end
+        let title: string = string_replace(w[0], "_", " ")
+        let mut cmd: [string] = utils::array_slice(w, 1, array_len(w) - 1)
+        cmd = array_push(cmd, dest_dir + "/" + w[array_len(w) - 1])
+        utils::mkdir_all(dest_dir + "/share")
+        let slug: string = string_replace(w[0], "_", "-")
+        let file: string = dest_dir + "/share/" + slug + ".desktop"
+        fs::write(file, "[Desktop Entry]\nName=" + title + "\nExec=" + cmd.join(" ") + "\nType=Application\n")
+        files = array_push(files, file + " /usr/share/wayland-sessions/" + slug + ".desktop")
+    end
+    return files
+end
+
+;; Zmiany w "/" — zawsze z pełną listą i pytaniem; odmowa = pominięcie.
+fn do_system(pkg: string, r: Recipe, dest_dir: string) -> error::HpmResult<bool> is
+    let apt: [string] = list(r, "apt")
+    let mut files: [string] = entries(r, "system")
+    for f in sessions(pkg, r, dest_dir) is files = array_push(files, f) end
+    let service: string = hk_parser::node_get_str(r.node, "service")
+    if array_len(apt) == 0 && array_len(files) == 0 && service == "" is return error::HpmResult::Ok(true) end
+
+    writeln("\n  " + fmt::yellow("This package also wants to change the system (sudo):"))
+    for p in apt is writeln("    apt install " + p) end
+    for f in files is writeln("    copy " + f) end
+    if service != "" is writeln("    enable service " + service) end
+    if !ask("  Allow these changes?") is
+        writeln("  ⚠ Skipped system changes — the user-space part stays installed.")
+        return error::HpmResult::Ok(true)
+    end
+    for p in apt is
+        if !safe_token(p) is return fail("bad apt package: " + p) end
+        if !run("dpkg", ["-s", p]) is
+            match must("sudo", ["apt-get", "install", "-y", "--", p]) is
+                HpmResult::Err(e) => return error::HpmResult::Err(e)
+                HpmResult::Ok(_)  => record(pkg, "apt", p)
+            end
+        end
+    end
+    for f in files is
+        let w: [string] = words(f)
+        if array_len(w) != 2 || !system_dest_ok(w[1]) is return fail("refusing system file entry: " + f) end
+        if fs::exists(w[1]) is
+            writeln("  ℹ exists, left alone: " + w[1])
+        else is
+            match must("sudo", ["install", "-Dm644", source_path(w[0], dest_dir), w[1]]) is
+                HpmResult::Err(e) => return error::HpmResult::Err(e)
+                HpmResult::Ok(_)  => record(pkg, "system", w[1])
+            end
+        end
+    end
+    if service != "" is
+        if !safe_token(service) is return fail("bad service name") end
+        match must("sudo", ["systemctl", "daemon-reload"]) is
+            HpmResult::Err(e) => return error::HpmResult::Err(e)
+            HpmResult::Ok(_)  => is end
+        end
+        match must("sudo", ["systemctl", "enable", "--now", service]) is
+            HpmResult::Err(e) => return error::HpmResult::Err(e)
+            HpmResult::Ok(_)  => record(pkg, "service", service)
+        end
+    end
+    return error::HpmResult::Ok(true)
+end
+
+fn do_config(pkg: string, r: Recipe, dest_dir: string) -> error::HpmResult<bool> is
+    for c in entries(r, "config") is
+        let w: [string] = words(c)
+        if array_len(w) != 2 || !string_starts_with(w[1], "~/") || string_contains(w[1], "..") is
+            return fail("bad config entry: " + c)
+        end
+        let to: string = env::home() + string_slice(w[1], 1, string_len(w[1]))
+        let from: string = source_path(w[0], dest_dir)
+        if !fs::exists(from) is return fail("missing source file: " + from) end
+        if fs::exists(to) is
+            writeln("  ℹ keeping your existing " + w[1])
+        else is
+            utils::mkdir_all(parent(to))
+            fs::copy(from, to)
+            record(pkg, "config", to)
+        end
+    end
+    return error::HpmResult::Ok(true)
+end
+
+pub fn apply(pkg: string, r: Recipe, dest_dir: string) -> error::HpmResult<bool> is
+    match do_flatpak(pkg, list(r, "flatpak")) is
+        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Ok(_)  => is end
+    end
+    match do_box(pkg, r) is
+        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Ok(_)  => is end
+    end
+    match do_system(pkg, r, dest_dir) is
+        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Ok(_)  => is end
+    end
+    match do_config(pkg, r, dest_dir) is
+        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Ok(_)  => is end
+    end
+    let init: [string] = words(hk_parser::node_get_str(r.node, "init"))
+    if array_len(init) > 0 && safe_rel(init[0]) is
+        if !run(dest_dir + "/" + init[0], utils::array_slice(init, 1, array_len(init))) is
+            writeln("  ⚠ first-run step failed: " + init.join(" "))
+        end
+    end
+    return error::HpmResult::Ok(true)
+end
+
+;; ── Cofanie (w odwrotnej kolejności) ─────────────────────────────────
+
+pub fn revert(pkg: string) is
+    let path: string = receipt_path(pkg)
+    if !fs::exists(path) is return end
+    let lines: [string] = string_split(fs::read(path), "\n")
+    let mut left: string = ""
+    let mut i: int = array_len(lines) - 1
+    while i >= 0 is
+        let f: [string] = string_split(lines[i], "\t")
+        i -= 1
+        if array_len(f) != 2 is continue end
+        let kind: string = f[0]
+        let v: string = f[1]
+        let mut ok: bool = true
+        if kind == "flatpak" is
+            ok = run("flatpak", ["uninstall", "--user", "-y", "--noninteractive", v])
+        elsif kind == "export" is
+            let e: [string] = string_split(v, " ")
+            ok = run("distrobox", ["enter", e[0], "--", "distrobox-export", "--delete", "--bin", "/usr/bin/" + e[1], "--export-path", paths::bin_dir()])
+        elsif kind == "box" is
+            ok = run("distrobox", ["rm", "-f", v])
+        elsif kind == "apt" is
+            ok = ask("  Remove system package '" + v + "' (installed by hpm)?") && run("sudo", ["apt-get", "remove", "-y", "--", v])
+        elsif kind == "system" is
+            ok = run("sudo", ["rm", "-f", "--", v])
+        elsif kind == "service" is
+            ok = run("sudo", ["systemctl", "disable", "--now", v])
+        elsif kind == "config" is
+            fs::remove(v)
+        end
+        if !ok is left = lines[i + 1] + "\n" + left end
+    end
+    if left == "" is
+        fs::remove(path)
+    else is
+        fs::write(path, left)
+        writeln("  ⚠ some changes could not be reverted; kept in " + path)
+    end
+end
