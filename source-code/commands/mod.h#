@@ -22,4 +22,5 @@ mod create
 mod lock
 mod diff
 mod dev
+mod sync
 mod upgrade
