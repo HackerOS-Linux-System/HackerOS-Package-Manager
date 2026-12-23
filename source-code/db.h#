@@ -1,9 +1,11 @@
+using: 2027
+
 mod error
 mod state
 mod paths
 
-use "std -> db" from "db"
-use "std -> fs" from "fs"
+get [std::db] from [*]
+get [std::fs] from [*]
 
 ;; ── Separatory (ASCII, nie występują w normalnych danych tekstowych) ───
 fn us() -> string is return "\x1f" end ;; Unit Separator   — pola w rekordzie
