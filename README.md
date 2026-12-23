@@ -4,19 +4,21 @@ HPM is the community package manager for HackerOS. It installs, builds, sandboxe
 and manages packages entirely in **your own home directory** — no root required
 for day-to-day use.
 
-## What's new
+## What's new in 1.1
+
+- **Edition 2027.** All sources are `using: 2027`.
+- **No C files, no `third_party/`.** libarchive and the Wren host are written in
+  H# `extern` blocks; `scripts/fetch-wren.sh` fetches Wren 0.4.0 at a pinned commit.
+- **Recipes** replace `hacker unpack` / `hacker pack`: see [Recipes](#recipes).
+- squashfs compression now uses the optional system tools.
+
+## Earlier changes
 
 - **Hooks are Wren-only.** `hooks/<name>.wren` is the single supported hook
   format — shell, Ruby, Python and Hacker Lang hooks are gone on purpose (a
   package that ships one is rejected with a clear error, never silently
   skipped). The Wren VM is embedded in hpm, so hooks need no interpreter on the
   user's machine. See [Hooks](#hooks).
-- **Static native layer.** squashfs (write, read, FUSE mount), tar/zip
-  extraction and the Wren runtime are linked into the `hpm` binary statically
-  from the distro `-dev` packages (`libsquashfs`, `libsquashfuse`, `libfuse3`,
-  `libarchive`, zstd, lz4, xz, zlib, lzo). `mksquashfs`, `squashfuse`,
-  `fusermount -u`, `tar` and `unzip` are no longer called. See
-  [Building from source](#building-from-source).
 - `satisfies("2.0.0", "=2.0.0")` now works (the `=` operator was documented but
   not implemented).
 
@@ -181,6 +183,21 @@ Older versions need a per-package tag (`wren-v1.2.0` or `wren/v1.2.0`);
 repository-wide tags such as `v1.2.0` are ignored for directory entries.
 With `--release`, the asset must be `<pkg>.hpm` or `<pkg>-<version>...hpm`.
 
+### Single-file entries
+
+An index entry can also point to one manifest file (`https` only, `.hk`):
+
+```json
+"my-tool":  "https://github.com/o/r/blob/main/tools/my-tool/info.hk",
+"my-other": "https://example.com/pkgs/my-other.hk#sha256=<64 hex>"
+```
+
+hpm downloads just that file (max 256 KiB). It must have `[metadata]` and
+`[recipe]`, because there is no `contents/` or `hooks/` next to it. Only the
+current version is available. `#sha256=` pins the file; without it, changes to
+the file are picked up on the next `install` or `update`. `--release` does not
+apply.
+
 ## Distributing via GitHub Releases (`--release`)
 
 `repo-list.json` / `repo.json` still just contains a repo URL — that format is
@@ -257,8 +274,9 @@ if (Hpm.isDir(share) && Hpm.which("update-desktop-database") != null) {
 The `Hpm` class: `pkgName pkgVersion oldVersion storePath hookType hasNetwork
 home arch env(n) now sleep(ms)` · `log warn fail exit` · `exists isFile isDir
 isLink size read write append mkdir remove removeAll copy move symlink chmod
-list realpath which join` · `exec capture run` (argv lists only). Full
-reference and the sandbox rules: [`native/README.md`](native/README.md).
+list realpath which join` · `exec capture run` (argv lists only).
+`capture` returns `[exitCode, stdout]` (both strings). The implementation is
+[`source-code/wren_host.h#`](source-code/wren_host.h#).
 
 Hooks run in the sandbox of the table above; on top of that the host checks
 every path against the hook's allowed roots (package dir, `/tmp`, the manifest's
@@ -276,6 +294,41 @@ hooks/            Wren only: pre-install / post-install / pre-remove / post-remo
 info.hk.sig       GPG signature (optional)
 ```
 
+## Recipes
+
+A `[recipe]` section in `info.hk` installs tools without scripts
+(package definitions: `repo/packages/`).
+
+| Key | Meaning |
+|---|---|
+| `asset.N => "URL SHA256 DEST"` | download into the package; checksum required |
+| `git.N => "URL TAG SUBDIR DEST"` | copy a directory from a tagged repo |
+| `flatpak => ids` | `flatpak --user` from Flathub |
+| `box`, `box_image`, `box_packages`, `box_export`, `box_privileged` | rootless distrobox (pacman) |
+| `apt`, `system.N`, `service`, `session.N` | changes to `/` — **always asks first** |
+| `config.N => "SRC ~/path"` | never overwrites an existing file |
+| `init => "bin/prog arg"` | one-off first run |
+| `unavailable => reason` | listed, but refuses to install |
+
+`hpm remove` reverts only what hpm itself added (receipts in
+`~/.hackeros/hpm/db/receipts/`). Anything already on the system is left alone,
+including packages installed earlier by `hacker unpack`. `HPM_YES=1` answers
+yes to the system prompts.
+
+### Versions from the HackerOS manifest
+
+Packages with `manifest => "<tool>"` in `[recipe]` take their version from
+[`packages/manifest.hk`](https://github.com/HackerOS-Linux-System/HackerOS/blob/main/packages/manifest.hk):
+`bit`, `h-sharp`, `hacker-mode`, `hackeros-builder`, `hackeros-games`, `hammer`.
+After the manifest changes, run this in the repo root and commit the result:
+
+```sh
+hpm dev sync            # or: hpm dev sync <manifest.hk> <packages-dir> [--force]
+```
+
+It downloads each release file and rewrites `version`, URLs and SHA-256 sums.
+A package is changed only if all its files downloaded.
+
 ## Security model
 
 - Every package runs sandboxed by default (Linux namespaces + seccomp +
@@ -291,22 +344,16 @@ info.hk.sig       GPG signature (optional)
 ## Building from source
 
 ```sh
-# static native layer needs the -dev packages (their .a files are merged into libhpm_native.a)
-sudo apt install build-essential pkg-config libsquashfs-dev libsquashfuse-dev libfuse3-dev \
-  libarchive-dev libzstd-dev liblz4-dev liblzma-dev zlib1g-dev liblzo2-dev libbz2-dev \
-  nettle-dev libacl1-dev libattr1-dev libgpg-error-dev libgpgme-dev libseccomp-dev libssl-dev libsqlite3-dev
-make -C native          # → native/build/libhpm_native.a
-make -C native check    # self-tests (cross-checks images with unsquashfs when installed)
-bit build               # runs the native step first (Bit.hk [build] native)
+sudo apt install g++ git libarchive-dev nettle-dev libacl1-dev libattr1-dev \
+  libbz2-dev libzstd-dev liblz4-dev liblzma-dev zlib1g-dev libseccomp-dev libsqlite3-dev
+bit install        # H# libraries from Bit.hk
+bit build          # runs scripts/fetch-wren.sh first (needs network once)
+hpm dev test       # self-tests
 ```
 
-Runtime needs only what cannot be static: `git` and `curl` (still external),
-and — only to *mount* compressed packages — `/dev/fuse` plus the system's
-`fusermount3` (libfuse calls it). Without FUSE hpm extracts the image into the
-version directory instead (slower, more disk, but everything works).
-Compression: zstd by default; `HPM_SQUASH_COMP=xz|gzip`, `HPM_SQUASH_LEVEL=<n>`.
-lz4 images can be read but not written (libsquashfs 1.2.0 emits non-standard
-lz4 metadata blocks).
+Runtime: `git` and `curl`. Optional: `squashfs-tools` (compressed store),
+`squashfuse` + `fuse3` (mount instead of extract), `flatpak`, `distrobox`
+(recipes that use them). `HPM_SQUASH_COMP=xz|gzip`, `HPM_SQUASH_LEVEL=<n>`.
 
 ## Known limitations (being worked on)
 
