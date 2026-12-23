@@ -1,10 +1,12 @@
+using: 2027
+
 mod hk_parser
 mod error
 
-use "std -> os"      from "os"
-use "std -> fs"      from "fs"
-use "std -> fmt"     from "fmt"
-use "std -> path"    from "path"
+get [std::os] from [*]
+get [std::fs] from [*]
+get [std::fmt] from [*]
+get [std::path] from [*]
 
 ;; ── Struktury 1:1 z Rust ──────────────────────────────────────────────
 
