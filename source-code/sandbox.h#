@@ -1,12 +1,14 @@
+using: 2027
+
 mod error
 mod manifest
 mod utils
 mod sandbox_ffi
 
-use "bit -> landlock" from "landlock"
-use "bit -> libseccomp" from "libseccomp"
+get [bit::landlock]
+get [bit::libseccomp]
 
-use "std -> fs" from "fs"
+get [std::fs] from [*]
 
 ;; ── Tryb piaskownicy ─────────────────────────────────────────────────
 
@@ -117,7 +119,7 @@ fn apply_seccomp() is
         "wait4", "waitid", "socket", "connect", "bind", "listen", "accept4",
         "getsockopt", "setsockopt", "sendto", "recvfrom", "poll", "select",
         "epoll_wait", "epoll_ctl", "epoll_create1",
-        ;; Host hooków Wren (`native/hpm_wren.c`): operacje na plikach i procesach.
+        ;; Host hooków Wren (`wren_host.h#`): operacje na plikach i procesach.
         "openat", "mkdir", "mkdirat", "rmdir", "unlink", "unlinkat", "rename", "renameat",
         "renameat2", "symlink", "symlinkat", "readlink", "readlinkat", "chmod", "fchmod",
         "fchmodat", "getdents64", "newfstatat", "statx", "stat", "lstat", "fstat", "access",
@@ -147,7 +149,7 @@ end
 ;; procesem-interpreterem: dziecko po `fork()` nakłada restrykcje (sieć,
 ;; rlimity, Landlock, seccomp) i dopiero wtedy uruchamia wbudowany VM Wren we
 ;; własnym procesie (`sandbox_ffi::exec_wren_child`). Co hook może zrobić,
-;; określa wyłącznie klasa `Hpm` z `native/hpm_wren.c` — nie ma `system()`,
+;; określa wyłącznie klasa `Hpm` z `wren_host.h#` — nie ma `system()`,
 ;; powłoki ani `io`/`os`.
 ;;
 ;; Hooki NIGDY nie dostają sieci, nawet jeśli pakiet deklaruje
@@ -246,11 +248,11 @@ fn run_isolated(m: manifest::Manifest, path: string, bin: string, extra_args: [s
 
     ;; Interaktywne — przelej zawartość na własne stdout/stderr hpm.
     if fs::exists(stdout_path) is
-        write(fs::read(stdout_path))
+        writeln(fs::read(stdout_path))
         fs::remove(stdout_path)
     end
     if fs::exists(stderr_path) is
-        write(fs::read(stderr_path))
+        writeln(fs::read(stderr_path))
         fs::remove(stderr_path)
     end
     return error::HpmResult::Ok(code)
