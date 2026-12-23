@@ -1,3 +1,6 @@
+using: 2027
+
+mod recipe
 mod colors
 mod error
 mod manifest
@@ -13,10 +16,10 @@ mod verbose
 mod paths
 mod commands
 
-use "std -> env" from "env"
-use "std -> fmt" from "fmt"
+get [std::env] from [*]
+get [std::fmt] from [*]
 
-fn hpm_version() -> string is return "1.0.0" end
+fn hpm_version() -> string is return "1.1.0" end
 
 pub fn main() is
     let raw_args: [string] = env::args()
@@ -36,7 +39,7 @@ pub fn main() is
                 return
             end
             if arg == "-V" || arg == "--version" is
-                write("hpm " + hpm_version())
+                writeln("hpm " + hpm_version())
                 return
             end
             if arg == "-v" || arg == "--verbose" is
@@ -68,7 +71,7 @@ pub fn main() is
             if is_permission_error(msg) is
                 print_sudo_hint()
             else is
-                write(fmt::red("✗") + " " + msg)
+                writeln(fmt::red("✗") + " " + msg)
             end
             exit(1)
         end
@@ -81,7 +84,7 @@ fn arg_or(args: [string], idx: int, default_val: string) -> string is
 end
 
 fn usage_exit(msg: string) -> error::HpmResult<bool> is
-    write(fmt::red("✗") + " " + msg)
+    writeln(fmt::red("✗") + " " + msg)
     exit(1)
     return error::HpmResult::Ok(true)
 end
@@ -135,7 +138,7 @@ fn dispatch(command: string, sub_args: [string]) -> error::HpmResult<bool> is
         let dir: string = arg_or(sub_args, 0, "")
         let hr: error::HpmResult<string> = utils::compute_dir_hash(dir)
         match hr is
-            HpmResult::Ok(h)  => is write(h) return error::HpmResult::Ok(true) end
+            HpmResult::Ok(h)  => is writeln(h) return error::HpmResult::Ok(true) end
             HpmResult::Err(e) => return error::HpmResult::Err(e)
         end
     end
@@ -144,8 +147,8 @@ fn dispatch(command: string, sub_args: [string]) -> error::HpmResult<bool> is
         let sig: string = arg_or(sub_args, 1, "")
         let vr: error::HpmResult<string> = verify::verify_gpg_signature(data, sig)
         match vr is
-            HpmResult::Ok(signer) => write("OK: " + signer)
-            HpmResult::Err(e)     => write("FAIL: " + error::message(e))
+            HpmResult::Ok(signer) => writeln("OK: " + signer)
+            HpmResult::Err(e)     => writeln("FAIL: " + error::message(e))
         end
         return error::HpmResult::Ok(true)
     end
@@ -153,12 +156,13 @@ fn dispatch(command: string, sub_args: [string]) -> error::HpmResult<bool> is
     if command == "repair"     is return repair::repair() end
     if command == "lock"       is return lock::lock(sub_args) end
     if command == "create"     is return create::create(arg_or(sub_args, 0, "")) end
+    if command == "dev" && arg_or(sub_args, 0, "") == "sync" is return sync::sync(utils::array_slice(sub_args, 1, array_len(sub_args))) end
     if command == "dev"        is return dev::dev(sub_args) end ;; ukryta komenda — nie w --help
 
     ;; Krótki błąd + podpowiedź zamiast zalewania terminala całym helpem
     ;; (pełny help: `hpm --help` albo samo `hpm`).
-    write(fmt::red("✗") + " Unknown command: " + command)
-    write("  Run `hpm --help` to see the available commands.")
+    writeln(fmt::red("✗") + " Unknown command: " + command)
+    writeln("  Run `hpm --help` to see the available commands.")
     exit(1)
     return error::HpmResult::Ok(true)
 end
@@ -182,21 +186,21 @@ end
 ;; Od 0.9 hpm działa WYŁĄCZNIE w przestrzeni użytkownika — żadna komenda
 ;; nie wymaga roota. `sudo hpm ...` jest ZŁYM pomysłem (inny $HOME).
 fn print_sudo_hint() is
-    write("")
-    write(fmt::bold(fmt::red("✗")) + " " + fmt::bold(fmt::red("Permission denied")))
-    write("")
-    write("  ℹ hpm no longer needs root — packages live under your own home directory:")
-    write("      " + fmt::dim(paths::store_path()))
-    write("      " + fmt::dim(paths::bin_dir()))
-    write("")
-    write("  → This usually means those directories (or their parent ~/.hackeros / ~/.local)")
-    write("    are owned by someone else — often because they were created by root")
-    write("    (e.g. a stray `sudo hpm ...` before 0.9, or a previous install as another user).")
-    write("")
-    write("  Fix ownership, then retry without sudo:")
-    write("")
-    write("    " + fmt::bold(colors::white("sudo chown -R $USER: ~/.hackeros ~/.local/bin ~/.local/share")))
-    write("")
+    writeln("")
+    writeln(fmt::bold(fmt::red("✗")) + " " + fmt::bold(fmt::red("Permission denied")))
+    writeln("")
+    writeln("  ℹ hpm no longer needs root — packages live under your own home directory:")
+    writeln("      " + fmt::dim(paths::store_path()))
+    writeln("      " + fmt::dim(paths::bin_dir()))
+    writeln("")
+    writeln("  → This usually means those directories (or their parent ~/.hackeros / ~/.local)")
+    writeln("    are owned by someone else — often because they were created by root")
+    writeln("    (e.g. a stray `sudo hpm ...` before 0.9, or a previous install as another user).")
+    writeln("")
+    writeln("  Fix ownership, then retry without sudo:")
+    writeln("")
+    writeln("    " + fmt::bold(colors::white("sudo chown -R $USER: ~/.hackeros ~/.local/bin ~/.local/share")))
+    writeln("")
 end
 
 ;; ── hpm tags ─────────────────────────────────────────────────────────
@@ -208,12 +212,12 @@ fn cmd_tags() -> error::HpmResult<bool> is
         HpmResult::Ok(rm) => is
             let tags: [string] = repo::all_tags(rm)
             if array_len(tags) == 0 is
-                write("→ No group tags found.")
-                write("  Tags are defined in each package's " + fmt::dim("info.hk") + " file.")
-                write("  Run " + fmt::dim("hpm refresh") + " to fetch metadata from all packages.")
+                writeln("→ No group tags found.")
+                writeln("  Tags are defined in each package's " + fmt::dim("info.hk") + " file.")
+                writeln("  Run " + fmt::dim("hpm refresh") + " to fetch metadata from all packages.")
                 return error::HpmResult::Ok(true)
             end
-            write("Available group tags:\n")
+            writeln("Available group tags:\n")
             let mut i: int = 0
             while i < array_len(tags) is
                 let tag: string = tags[i]
@@ -222,12 +226,12 @@ fn cmd_tags() -> error::HpmResult<bool> is
                 let preview_n: int = if count < 5 then count else 5
                 let preview: [string] = utils::array_slice(pkgs, 0, preview_n)
                 let suffix: string = if count > 5 then " +" + to_string(count - 5) + " more" else ""
-                write("  ◆ @" + tag + "   " + to_string(count) + " package(s): " + fmt::dim(preview.join(", ") + suffix))
+                writeln("  ◆ @" + tag + "   " + to_string(count) + " package(s): " + fmt::dim(preview.join(", ") + suffix))
                 i += 1
             end
-            write("")
-            write("  Install a tag group : " + fmt::dim("hpm install @<tag>"))
-            write("  Search by tag       : " + fmt::dim("hpm search @<tag>"))
+            writeln("")
+            writeln("  Install a tag group : " + fmt::dim("hpm install @<tag>"))
+            writeln("  Search by tag       : " + fmt::dim("hpm search @<tag>"))
             return error::HpmResult::Ok(true)
         end
     end
@@ -236,79 +240,80 @@ end
 ;; ── Help ─────────────────────────────────────────────────────────────
 
 fn print_help() is
-    write("")
-    write(fmt::bold(fmt::red("Hacker Package Manager (hpm)")) + " " + fmt::red(hpm_version()))
-    write("")
-    write(fmt::bold("Usage:") + "  hpm " + fmt::dim("<command>") + " [options]")
-    write("")
-    write(fmt::bold("Package Commands:"))
-    write("  refresh                                Update index and pre-fetch metadata")
-    write("  install <pkg>[@<ver>]...                Install packages (no root needed)")
-    write("  install <pkg> --release                 Install from a GitHub Release .hpm instead of git clone")
-    write("  install <pkg> --release --require-signed  ...and refuse if it isn't GPG-signed")
-    write("  install @<tag>                          Install all packages with group tag")
-    write("  remove <pkg>[@<ver>]                    Remove package")
-    write("  autoremove                              Remove orphaned packages")
-    write("  update                                  Update all packages")
-    write("  upgrade                                 Upgrade hpm itself")
-    write("  switch <pkg> <ver>                      Switch active version")
-    write("  rollback [<pkg>]                        Restore previous state")
-    write("")
-    write(fmt::bold("Query Commands:"))
-    write("  search <query|@tag>                     Search packages")
-    write("  info <package>                          Show package details")
-    write("  list                                    List installed packages")
-    write("  outdated                                Show packages with updates")
-    write("  deps <pkg>[@<ver>]                       Show dependency tree")
-    write("  tags                                    List available group tags")
-    write("  diff <pkg> <v1> [<v2>]                  Compare two package versions")
-    write("")
-    write(fmt::bold("Maintenance Commands:"))
-    write("  run <pkg> <bin> [args]                  Run binary (sandboxed)")
-    write("  build [name]                            Package current directory into a .hpm archive")
-    write("  build --output <path>                   Custom output path for the .hpm archive")
-    write("  build --sign <key-id>                   Also produce a detached GPG .sig (like pacman)")
-    write("  clean                                   Remove cached repos + temp files")
-    write("  clean --all                             Also remove old store versions")
-    write("  verify <package>                        Verify SHA-256 + GPG signature")
-    write("  verify --import-key <key>                Import GPG key to trusted keyring")
-    write("  pin <pkg> <ver>                          Pin a package version")
-    write("  unpin <pkg>                              Unpin current version")
-    write("  doctor                                  Diagnose consistency issues")
-    write("  repair                                  Auto-fix issues found by doctor")
-    write("  lock <subcmd>                            Manage hpm.lock (reproducible installs)")
-    write("")
-    write(fmt::bold("Development Commands:"))
-    write("  create [<name>]                          Interactive package creation wizard")
-    write("  dev <path>                                Test a local package dir (not in repo-list.json)")
-    write("  dev <path> run <bin> [args]                ...and run one of its binaries, sandboxed")
-    write("")
-    write(fmt::bold("Options:"))
-    write("  -h, --help                    Show this help")
-    write("  -V, --version                 Show version")
-    write("  -v, --verbose                 Print diagnostic detail (spawned commands, paths, ...); before or after the subcommand")
-    write("")
-    write(fmt::bold("Group tags:"))
-    write("  hpm install @development  →  install all @development packages")
-    write("  hpm tags                  →  list all available tags")
-    write("")
-    write(fmt::bold("Hooks (Wren only):"))
-    write("  Package hooks are Wren scripts placed in hooks/:")
-    write("  pre-install.wren               runs before install (blocks on failure)")
-    write("  post-install.wren              runs after install")
-    write("  pre-remove.wren                runs before removal (blocks on failure)")
-    write("  post-remove.wren               runs after removal")
-    write("  post-update.wren               runs after update")
-    write("  Other languages (sh, Ruby, Python, Hacker Lang) are NOT supported, on purpose.")
-    write("")
-    write(fmt::bold("Package format:"))
-    write("  info.hk          Manifest (name, version, bins, deps, sandbox, tags)")
-    write("  build.toml       Build/download instructions (optional)")
-    write("  contents/        Pre-built files")
-    write("  hooks/           Wren hooks (.wren) — pre/post install/remove")
-    write("  info.hk.sig      GPG signature (optional)")
-    write("")
-    write("  ℹ hpm runs entirely as your user — no sudo is only needed")
-    write("    if " + paths::store_path() + " or " + paths::bin_dir() + " are owned by root from before 0.9.")
-    write("")
+    writeln("")
+    writeln(fmt::bold(fmt::red("Hacker Package Manager (hpm)")) + " " + fmt::red(hpm_version()))
+    writeln("")
+    writeln(fmt::bold("Usage:") + "  hpm " + fmt::dim("<command>") + " [options]")
+    writeln("")
+    writeln(fmt::bold("Package Commands:"))
+    writeln("  refresh                                Update index and pre-fetch metadata")
+    writeln("  install <pkg>[@<ver>]...                Install packages (no root needed)")
+    writeln("  install <pkg> --release                 Install from a GitHub Release .hpm instead of git clone")
+    writeln("  install <pkg> --release --require-signed  ...and refuse if it isn't GPG-signed")
+    writeln("  install @<tag>                          Install all packages with group tag")
+    writeln("  remove <pkg>[@<ver>]                    Remove package")
+    writeln("  autoremove                              Remove orphaned packages")
+    writeln("  update                                  Update all packages")
+    writeln("  upgrade                                 Upgrade hpm itself")
+    writeln("  switch <pkg> <ver>                      Switch active version")
+    writeln("  rollback [<pkg>]                        Restore previous state")
+    writeln("")
+    writeln(fmt::bold("Query Commands:"))
+    writeln("  search <query|@tag>                     Search packages")
+    writeln("  info <package>                          Show package details")
+    writeln("  list                                    List installed packages")
+    writeln("  outdated                                Show packages with updates")
+    writeln("  deps <pkg>[@<ver>]                       Show dependency tree")
+    writeln("  tags                                    List available group tags")
+    writeln("  diff <pkg> <v1> [<v2>]                  Compare two package versions")
+    writeln("")
+    writeln(fmt::bold("Maintenance Commands:"))
+    writeln("  run <pkg> <bin> [args]                  Run binary (sandboxed)")
+    writeln("  build [name]                            Package current directory into a .hpm archive")
+    writeln("  build --output <path>                   Custom output path for the .hpm archive")
+    writeln("  build --sign <key-id>                   Also produce a detached GPG .sig (like pacman)")
+    writeln("  clean                                   Remove cached repos + temp files")
+    writeln("  clean --all                             Also remove old store versions")
+    writeln("  verify <package>                        Verify SHA-256 + GPG signature")
+    writeln("  verify --import-key <key>                Import GPG key to trusted keyring")
+    writeln("  pin <pkg> <ver>                          Pin a package version")
+    writeln("  unpin <pkg>                              Unpin current version")
+    writeln("  doctor                                  Diagnose consistency issues")
+    writeln("  repair                                  Auto-fix issues found by doctor")
+    writeln("  lock <subcmd>                            Manage hpm.lock (reproducible installs)")
+    writeln("")
+    writeln(fmt::bold("Development Commands:"))
+    writeln("  create [<name>]                          Interactive package creation wizard")
+    writeln("  dev <path>                                Test a local package dir (not in repo-list.json)")
+    writeln("  dev <path> run <bin> [args]                ...and run one of its binaries, sandboxed")
+    writeln("  dev sync [manifest] [dir] [--force]        Update repo/packages from HackerOS manifest.hk")
+    writeln("")
+    writeln(fmt::bold("Options:"))
+    writeln("  -h, --help                    Show this help")
+    writeln("  -V, --version                 Show version")
+    writeln("  -v, --verbose                 Print diagnostic detail (spawned commands, paths, ...); before or after the subcommand")
+    writeln("")
+    writeln(fmt::bold("Group tags:"))
+    writeln("  hpm install @development  →  install all @development packages")
+    writeln("  hpm tags                  →  list all available tags")
+    writeln("")
+    writeln(fmt::bold("Hooks (Wren only):"))
+    writeln("  Package hooks are Wren scripts placed in hooks/:")
+    writeln("  pre-install.wren               runs before install (blocks on failure)")
+    writeln("  post-install.wren              runs after install")
+    writeln("  pre-remove.wren                runs before removal (blocks on failure)")
+    writeln("  post-remove.wren               runs after removal")
+    writeln("  post-update.wren               runs after update")
+    writeln("  Other languages (sh, Ruby, Python, Hacker Lang) are NOT supported, on purpose.")
+    writeln("")
+    writeln(fmt::bold("Package format:"))
+    writeln("  info.hk          Manifest (name, version, bins, deps, sandbox, tags)")
+    writeln("  build.toml       Build/download instructions (optional)")
+    writeln("  contents/        Pre-built files")
+    writeln("  hooks/           Wren hooks (.wren) — pre/post install/remove")
+    writeln("  info.hk.sig      GPG signature (optional)")
+    writeln("")
+    writeln("  ℹ hpm runs entirely as your user — no sudo is only needed")
+    writeln("    if " + paths::store_path() + " or " + paths::bin_dir() + " are owned by root from before 0.9.")
+    writeln("")
 end
