@@ -1,19 +1,15 @@
+using: 2027
+
 mod error
 mod utils
 mod native
 
-use "std -> fs"  from "fs"
-use "std -> env" from "env"
+get [std::fs] from [*]
+get [std::env] from [*]
 
-;; squashfs w hpm — w całości przez statycznie zlinkowane `libhpm_native.a`
-;; (`native.h#`): zapis = libsquashfs, odczyt/montowanie = libsquashfuse_ll +
-;; libfuse3 w procesie. Żadnego `mksquashfs` / `squashfuse` / `fusermount`.
-;;
-;; Montowanie FUSE potrzebuje /dev/fuse i pomocnika `fusermount3` z systemu
-;; (libfuse woła go sama przy montowaniu bez roota). Gdy FUSE jest niedostępny
-;; (kontener, brak /dev/fuse) hpm rozpakowuje obraz do katalogu wersji —
-;; wolniej i zajmuje miejsce, ale pakiet działa. Stan zapisuje znacznik
-;; `.<wersja>.extracted` obok pliku `.squashfs`.
+;; squashfs w hpm — przez OPCJONALNE narzędzia systemu (patrz `native.h#`).
+;; Bez mksquashfs/unsquashfs pakiety zostają nieskompresowane. Bez squashfuse
+;; obraz jest rozpakowywany do katalogu wersji (stan: `.<wersja>.extracted`).
 
 fn squashfs_sidecar(pkg_version_dir: string) -> string is
     let parts: [string] = string_split(pkg_version_dir, "/")
