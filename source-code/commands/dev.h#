@@ -1,3 +1,5 @@
+using: 2027
+
 mod error
 mod manifest
 mod hooks
@@ -10,10 +12,10 @@ mod state
 mod installer
 mod colors
 
-use "std -> fs"   from "fs"
-use "std -> fmt"  from "fmt"
-use "std -> env"  from "env"
-use "std -> time" from "time"
+get [std::fs] from [*]
+get [std::fmt] from [*]
+get [std::env] from [*]
+get [std::time] from [*]
 
 fn hpm_version() -> string is return "1.0.0" end
 
@@ -28,11 +30,11 @@ pub fn dev(args: [string]) -> error::HpmResult<bool> is
         return dev_local(subcmd, rest)
     end
 
-    write(fmt::red("✗") + " Unknown dev subcommand or path: '" + subcmd + "'")
-    write("  Expected one of: test | test-full | check-env")
-    write("  ...or a path to a local package directory (containing info.hk), e.g.:")
-    write("    hpm dev ./my-package")
-    write("    hpm dev /home/user/packages/firefox run firefox")
+    writeln(fmt::red("✗") + " Unknown dev subcommand or path: '" + subcmd + "'")
+    writeln("  Expected one of: test | test-full | check-env")
+    writeln("  ...or a path to a local package directory (containing info.hk), e.g.:")
+    writeln("    hpm dev ./my-package")
+    writeln("    hpm dev /home/user/packages/firefox run firefox")
     exit(1)
     return error::HpmResult::Ok(true)
 end
@@ -54,7 +56,7 @@ fn dev_local(path_arg: string, rest: [string]) -> error::HpmResult<bool> is
             "  Expected layout: <dir>/info.hk (+ optionally contents/, hooks/, build.toml)"))
     end
 
-    write("\n" + fmt::bold(fmt::red("hpm dev")) + " " + fmt::dim("— local package test: " + dir) + "\n")
+    writeln("\n" + fmt::bold(fmt::red("hpm dev")) + " " + fmt::dim("— local package test: " + dir) + "\n")
 
     let mr: error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(dir)
     let mut m: manifest::Manifest = manifest::default_manifest("")
@@ -69,9 +71,9 @@ fn dev_local(path_arg: string, rest: [string]) -> error::HpmResult<bool> is
     match rm_r is
         HpmResult::Ok(rm) => is
             if repo::get_package_url(rm, m.name) != "" is
-                write("  ℹ Note: '" + m.name + "' is ALSO present in the configured repo index — this local directory is used instead for this test run only.")
+                writeln("  ℹ Note: '" + m.name + "' is ALSO present in the configured repo index — this local directory is used instead for this test run only.")
             else is
-                write("  ℹ '" + m.name + "' is not in repo-list.json / repo.json — that's expected for local dev testing.")
+                writeln("  ℹ '" + m.name + "' is not in repo-list.json / repo.json — that's expected for local dev testing.")
             end
         end
         HpmResult::Err(_) => is end
@@ -87,11 +89,11 @@ fn dev_local(path_arg: string, rest: [string]) -> error::HpmResult<bool> is
 
     let hook_msgs: [string] = hooks::validate_hooks(dir)
     if array_len(hook_msgs) == 0 is
-        write("  " + fmt::red("✔") + " Hooks OK (Wren-only, syntax checked)")
+        writeln("  " + fmt::red("✔") + " Hooks OK (Wren-only, syntax checked)")
     else is
-        write("  ⚠ Hook validation:")
+        writeln("  ⚠ Hook validation:")
         let mut wi: int = 0
-        while wi < array_len(hook_msgs) is write("      - " + hook_msgs[wi]) wi += 1 end
+        while wi < array_len(hook_msgs) is writeln("      - " + hook_msgs[wi]) wi += 1 end
     end
     if hooks::has_errors(hook_msgs) is
         return error::HpmResult::Err(error::HpmError::InvalidArg(
@@ -103,14 +105,14 @@ fn dev_local(path_arg: string, rest: [string]) -> error::HpmResult<bool> is
         let cfg: repo::BuildConfig = repo::fetch_raw_build_config("") ;; nieużywane bezpośrednio z sieci lokalnie — patrz installer::run_build_config_local
         let build_toml_path: string = dir + "/build.toml"
         if fs::exists(build_toml_path) is
-            write("  → Found build.toml — running BuildConfig pipeline...")
+            writeln("  → Found build.toml — running BuildConfig pipeline...")
             let local_cfg: repo::BuildConfig = repo::parse_build_config(fs::read(build_toml_path))
             let br: error::HpmResult<bool> = installer::run_build_config(local_cfg, dir, m.version, m, m.name)
             if error::is_err(br) is
                 match br is HpmResult::Err(e) => return error::HpmResult::Err(e) HpmResult::Ok(_) => is end end
             end
         elsif array_len(m.build.commands) > 0 || fs::exists(dir + "/build.info") is
-            write("  → No contents/ yet — running [build] commands in sandbox...")
+            writeln("  → No contents/ yet — running [build] commands in sandbox...")
             let br2: error::HpmResult<bool> = installer::run_classic_build(dir, m)
             if error::is_err(br2) is
                 match br2 is HpmResult::Err(e) => return error::HpmResult::Err(e) HpmResult::Ok(_) => is end end
@@ -123,9 +125,9 @@ fn dev_local(path_arg: string, rest: [string]) -> error::HpmResult<bool> is
         if !fs::exists(contents_dir) is
             return error::HpmResult::Err(error::HpmError::Manifest("Build finished but 'contents/' is still missing — check build.toml / [build] in info.hk"))
         end
-        write("  " + fmt::red("✔") + " Build finished")
+        writeln("  " + fmt::red("✔") + " Build finished")
     else is
-        write("  " + fmt::red("✔") + " contents/ already present — skipping build step")
+        writeln("  " + fmt::red("✔") + " contents/ already present — skipping build step")
     end
 
     installer::make_all_binaries_executable(dir, m)
@@ -142,18 +144,18 @@ fn dev_local(path_arg: string, rest: [string]) -> error::HpmResult<bool> is
     end
 
     if array_len(m.bins) == 0 is
-        write("\n  ℹ Package declares no [metadata] bins — nothing to run.")
+        writeln("\n  ℹ Package declares no [metadata] bins — nothing to run.")
     else is
-        write("\n  → Binaries declared:")
+        writeln("\n  → Binaries declared:")
         let mut bi: int = 0
         while bi < array_len(m.bins) is
             let b: string = m.bins[bi]
             let rel: string = installer::find_binary_in_dir(dir, b)
-            if rel != "" is write("    " + fmt::red("✔") + " " + b + " → " + fmt::dim(rel))
-            else is write("    " + fmt::red("✗") + " " + b + " — NOT FOUND in contents/") end
+            if rel != "" is writeln("    " + fmt::red("✔") + " " + b + " → " + fmt::dim(rel))
+            else is writeln("    " + fmt::red("✗") + " " + b + " — NOT FOUND in contents/") end
             bi += 1
         end
-        write("\n  Try it: hpm dev " + path_arg + " run <bin> [args...]")
+        writeln("\n  Try it: hpm dev " + path_arg + " run <bin> [args...]")
     end
 
     if array_len(rest) > 0 is
@@ -168,29 +170,29 @@ fn dev_local(path_arg: string, rest: [string]) -> error::HpmResult<bool> is
             if bin_rel == "" is
                 return error::HpmResult::Err(error::HpmError::Manifest("Binary '" + bin + "' not found in '" + dir + "'"))
             end
-            write("\n  → Running '" + bin + "' via sandbox...\n")
+            writeln("\n  → Running '" + bin + "' via sandbox...\n")
             sandbox::setup_sandbox(dir, m, false, bin_rel, extra_args)
         else is
-            write("  ⚠ Unknown 'hpm dev " + path_arg + " " + sub + "' — did you mean: run <bin> [args...]?")
+            writeln("  ⚠ Unknown 'hpm dev " + path_arg + " " + sub + "' — did you mean: run <bin> [args...]?")
         end
     end
 
-    write("\n" + fmt::bold(fmt::red("✔")) + " Local dev test finished for '" + m.name + "@" + m.version + "'.")
+    writeln("\n" + fmt::bold(fmt::red("✔")) + " Local dev test finished for '" + m.name + "@" + m.version + "'.")
     return error::HpmResult::Ok(true)
 end
 
 fn print_manifest_summary(m: manifest::Manifest) is
-    write("  " + pad("Name:", 12) + " " + colors::white(m.name))
-    write("  " + pad("Version:", 12) + " " + m.version)
-    write("  " + pad("Authors:", 12) + " " + (if m.authors == "" then "-" else m.authors))
-    write("  " + pad("License:", 12) + " " + (if m.license == "" then "-" else m.license))
-    write("  " + pad("Arch:", 12) + " " + (if m.arch == "" then "any" else m.arch))
-    if array_len(m.tags) > 0 is write("  " + pad("Tags:", 12) + " " + fmt::dim(m.tags.join(", "))) end
-    write("  " + pad("Sandbox:", 12) + " network=" + to_string(m.sandbox.network) + " gui=" + to_string(m.sandbox.gui) +
+    writeln("  " + pad("Name:", 12) + " " + colors::white(m.name))
+    writeln("  " + pad("Version:", 12) + " " + m.version)
+    writeln("  " + pad("Authors:", 12) + " " + (if m.authors == "" then "-" else m.authors))
+    writeln("  " + pad("License:", 12) + " " + (if m.license == "" then "-" else m.license))
+    writeln("  " + pad("Arch:", 12) + " " + (if m.arch == "" then "any" else m.arch))
+    if array_len(m.tags) > 0 is writeln("  " + pad("Tags:", 12) + " " + fmt::dim(m.tags.join(", "))) end
+    writeln("  " + pad("Sandbox:", 12) + " network=" + to_string(m.sandbox.network) + " gui=" + to_string(m.sandbox.gui) +
         " full_gui=" + to_string(m.sandbox.full_gui) + " disabled=" + to_string(m.sandbox_disabled) +
         " filesystem=" + m.sandbox.filesystem.join(","))
-    write("  " + pad("Hooks:", 12) + " " + (if m.has_hooks then fmt::red("yes") else fmt::dim("no")))
-    write("")
+    writeln("  " + pad("Hooks:", 12) + " " + (if m.has_hooks then fmt::red("yes") else fmt::dim("no")))
+    writeln("")
 end
 
 fn pad(s: string, width: int) -> string is
@@ -202,7 +204,7 @@ end
 ;; ── check-env ────────────────────────────────────────────────────────
 
 fn check_environment() -> error::HpmResult<bool> is
-    write("→ Checking hpm development environment...\n")
+    writeln("→ Checking hpm development environment...\n")
 
     ;; Zewnętrzne narzędzia, które hpm nadal woła (git/curl). squashfs, tar/zip i
     ;; hooki Wren są WBUDOWANE (statycznie zlinkowane) — nie wymagają niczego z systemu.
@@ -215,44 +217,44 @@ fn check_environment() -> error::HpmResult<bool> is
     while i < array_len(cmds) is
         let found: bool = utils::command_exists(cmds[i])
         if found is
-            write("  " + fmt::red("✔") + " " + pad(descs[i], 35) + " " + fmt::dim("(found)"))
+            writeln("  " + fmt::red("✔") + " " + pad(descs[i], 35) + " " + fmt::dim("(found)"))
         elsif required[i] is
-            write("  " + fmt::red("✗") + " " + pad(descs[i], 35) + " MISSING (required)")
+            writeln("  " + fmt::red("✗") + " " + pad(descs[i], 35) + " MISSING (required)")
             all_ok = false
         else is
-            write("  ○ " + pad(descs[i], 35) + " not found (optional)")
+            writeln("  ○ " + pad(descs[i], 35) + " not found (optional)")
         end
         i += 1
     end
 
-    write("")
-    write(fmt::bold("Built in (statically linked, nothing to install):"))
-    write("  " + fmt::red("✔") + " " + pad("squashfs (libsquashfs/libsquashfuse)", 35) + " " + fmt::dim("pack · extract · FUSE mount"))
-    write("  " + fmt::red("✔") + " " + pad("tar / zip (libarchive)", 35) + " " + fmt::dim("gz bz2 xz zst lz4"))
-    write("  " + fmt::red("✔") + " " + pad("Wren hook runtime", 35) + " " + fmt::dim("the only hook language"))
+    writeln("")
+    writeln(fmt::bold("Built in (statically linked, nothing to install):"))
+    writeln("  " + fmt::red("✔") + " " + pad("squashfs (libsquashfs/libsquashfuse)", 35) + " " + fmt::dim("pack · extract · FUSE mount"))
+    writeln("  " + fmt::red("✔") + " " + pad("tar / zip (libarchive)", 35) + " " + fmt::dim("gz bz2 xz zst lz4"))
+    writeln("  " + fmt::red("✔") + " " + pad("Wren hook runtime", 35) + " " + fmt::dim("the only hook language"))
     if fs::exists("/dev/fuse") is
-        write("  " + fmt::red("✔") + " " + pad("/dev/fuse", 35) + " " + fmt::dim("compressed packages are mounted"))
+        writeln("  " + fmt::red("✔") + " " + pad("/dev/fuse", 35) + " " + fmt::dim("compressed packages are mounted"))
     else is
-        write("  ○ " + pad("/dev/fuse", 35) + " " + fmt::dim("missing — compressed packages are extracted instead"))
+        writeln("  ○ " + pad("/dev/fuse", 35) + " " + fmt::dim("missing — compressed packages are extracted instead"))
     end
-    write("")
-    write(fmt::bold("Kernel features:"))
+    writeln("")
+    writeln(fmt::bold("Kernel features:"))
     check_kf("User namespaces", "/proc/sys/user/max_user_namespaces", "0")
     check_kf("Landlock LSM", "/proc/sys/kernel/landlock/abi", "")
     check_kf("eBPF JIT", "/proc/sys/net/core/bpf_jit_enable", "0")
-    write("")
-    if all_ok is write(fmt::red("✔") + " Environment ready.")
-    else is write(fmt::red("✗") + " Some required tools missing.") end
+    writeln("")
+    if all_ok is writeln(fmt::red("✔") + " Environment ready.")
+    else is writeln(fmt::red("✗") + " Some required tools missing.") end
     return error::HpmResult::Ok(true)
 end
 
 fn check_kf(name: string, path: string, bad_value: string) is
     if fs::exists(path) is
         let val: string = string_trim(fs::read(path))
-        if val == bad_value is write("  ⚠ " + pad(name, 30) + " " + fmt::red(val) + " (disabled)")
-        else is write("  " + fmt::red("✔") + " " + pad(name, 30) + " " + fmt::dim(val)) end
+        if val == bad_value is writeln("  ⚠ " + pad(name, 30) + " " + fmt::red(val) + " (disabled)")
+        else is writeln("  " + fmt::red("✔") + " " + pad(name, 30) + " " + fmt::dim(val)) end
     else is
-        write("  ○ " + pad(name, 30) + " not available")
+        writeln("  ○ " + pad(name, 30) + " not available")
     end
 end
 
@@ -271,25 +273,25 @@ end
 
 fn print_summary(s: TestSuite) is
     let total: int = array_len(s.passed) + array_len(s.failed_names) + array_len(s.skipped)
-    write("")
-    write(fmt::dim(string_repeat("─", 60)))
-    write(fmt::bold("Test Results:"))
-    write("  " + fmt::red("✔") + " Passed:  " + to_string(array_len(s.passed)))
-    write("  " + fmt::red("✗") + " Failed:  " + to_string(array_len(s.failed_names)))
-    write("  ○ Skipped: " + to_string(array_len(s.skipped)))
-    write("  Total:    " + to_string(total))
+    writeln("")
+    writeln(fmt::dim(string_repeat("─", 60)))
+    writeln(fmt::bold("Test Results:"))
+    writeln("  " + fmt::red("✔") + " Passed:  " + to_string(array_len(s.passed)))
+    writeln("  " + fmt::red("✗") + " Failed:  " + to_string(array_len(s.failed_names)))
+    writeln("  ○ Skipped: " + to_string(array_len(s.skipped)))
+    writeln("  Total:    " + to_string(total))
     if array_len(s.failed_names) > 0 is
-        write("")
-        write(fmt::bold(fmt::red("Failed tests:")))
+        writeln("")
+        writeln(fmt::bold(fmt::red("Failed tests:")))
         let mut i: int = 0
         while i < array_len(s.failed_names) is
-            write("  " + fmt::red("✗") + " " + s.failed_names[i] + " — " + s.failed_reasons[i])
+            writeln("  " + fmt::red("✗") + " " + s.failed_names[i] + " — " + s.failed_reasons[i])
             i += 1
         end
     end
-    write("")
-    if array_len(s.failed_names) == 0 is write(fmt::bold(fmt::red("✔")) + " All tests passed!")
-    else is write(fmt::bold(fmt::red("✗")) + " " + to_string(array_len(s.failed_names)) + " test(s) failed.") end
+    writeln("")
+    if array_len(s.failed_names) == 0 is writeln(fmt::bold(fmt::red("✔")) + " All tests passed!")
+    else is writeln(fmt::bold(fmt::red("✗")) + " " + to_string(array_len(s.failed_names)) + " test(s) failed.") end
 end
 
 fn string_repeat(c: string, n: int) -> string is
@@ -302,23 +304,23 @@ end
 ;; Każdy test zwraca "" przy sukcesie, albo komunikat błędu.
 fn run_one(s: TestSuite, id: string, result: string) -> TestSuite is
     if result == "" is
-        write("  … " + pad(id, 48) + " " + fmt::bold(fmt::red("OK")))
+        writeln("  … " + pad(id, 48) + " " + fmt::bold(fmt::red("OK")))
         return TestSuite { passed: array_push(s.passed, id), failed_names: s.failed_names, failed_reasons: s.failed_reasons, skipped: s.skipped }
     end
-    write("  … " + pad(id, 48) + " " + fmt::bold(fmt::red("FAIL")))
-    write("    " + fmt::red(result))
+    writeln("  … " + pad(id, 48) + " " + fmt::bold(fmt::red("FAIL")))
+    writeln("    " + fmt::red(result))
     return TestSuite { passed: s.passed, failed_names: array_push(s.failed_names, id), failed_reasons: array_push(s.failed_reasons, result), skipped: s.skipped }
 end
 
 fn run_tests(full: bool) -> error::HpmResult<bool> is
-    write("\n" + fmt::bold(fmt::red("hpm dev test")) + " — Integration Test Suite\n")
-    write("  hpm version : " + colors::white(hpm_version()))
-    write("  full mode   : " + (if full then fmt::red("yes") else fmt::dim("no (quick)")))
-    write("")
+    writeln("\n" + fmt::bold(fmt::red("hpm dev test")) + " — Integration Test Suite\n")
+    writeln("  hpm version : " + colors::white(hpm_version()))
+    writeln("  full mode   : " + (if full then fmt::red("yes") else fmt::dim("no (quick)")))
+    writeln("")
 
     let root: string = env::temp_dir() + "/hpm-dev-test-" + to_string(time::now_unix())
     utils::mkdir_all(root)
-    write("→ Test environment: " + fmt::dim(root) + "\n")
+    writeln("→ Test environment: " + fmt::dim(root) + "\n")
 
     let mut s: TestSuite = suite_new()
 
@@ -352,8 +354,8 @@ fn run_tests(full: bool) -> error::HpmResult<bool> is
             skipped: array_push(array_push(s.skipped, "solver-picks-older-version-to-avoid-conflict"), "solver-fails-clearly-when-unsatisfiable") }
     end
 
-    write("")
-    write("→ Cleaning up test environment... " + fmt::red("done"))
+    writeln("")
+    writeln("→ Cleaning up test environment... " + fmt::red("done"))
     fs::rmdir_all(root)
     print_summary(s)
     if array_len(s.failed_names) > 0 is exit(1) end
@@ -552,8 +554,10 @@ fn test_hooks_sandbox_escape(root: string) -> string is
     end
 end
 
-;; Pakowanie i rozpakowanie squashfs przez statycznie zlinkowane biblioteki.
+;; Pakowanie i rozpakowanie squashfs (mksquashfs/unsquashfs).
 fn test_squashfs_roundtrip(root: string) -> string is
+    ;; narzędzia squashfs są opcjonalne — bez nich nie ma czego testować
+    if !utils::command_exists("mksquashfs") || !utils::command_exists("unsquashfs") is return "" end
     let src: string = root + "/squash-src"
     let out: string = root + "/squash-out"
     utils::mkdir_all(src + "/bin")
@@ -579,6 +583,8 @@ end
 ;; Pełny cykl skompresowanego pakietu przez prawdziwe funkcje hpm:
 ;; compress → ensure_mounted (FUSE albo awaryjne rozpakowanie) → unmount → remove.
 fn test_squash_lifecycle(root: string) -> string is
+    ;; narzędzia squashfs są opcjonalne — bez nich nie ma czego testować
+    if !utils::command_exists("mksquashfs") || !utils::command_exists("unsquashfs") is return "" end
     let pkg_dir: string = root + "/lifecycle-store/pkg"
     let ver_dir: string = pkg_dir + "/1.0.0"
     utils::mkdir_all(ver_dir + "/bin")
@@ -670,6 +676,15 @@ fn test_url_validation() -> string is
     if plain.subdir != "" || plain.branch != "" is return "owner named tree is not a directory url" end
     if !error::is_err(repo::validate_repo_url("https://github.com/o/r/tree/-x/dir")) is return "branch starting with '-' should be rejected" end
     if !error::is_err(repo::validate_repo_url("https://github.com/o/r/tree/main/a/..")) is return "'..' directory should be rejected" end
+    ;; wpisy-pliki
+    let blob: repo::RepoSource = repo::parse_source("https://github.com/o/r/blob/main/a/info.hk")
+    if blob.file != "https://raw.githubusercontent.com/o/r/main/a/info.hk" is return "github blob: " + blob.file end
+    let raw: repo::RepoSource = repo::parse_source("https://example.com/info.hk#sha256=ab")
+    if raw.file != "https://example.com/info.hk" || raw.pin != "sha256=ab" is return "plain file entry" end
+    if repo::parse_source("https://github.com/o/tool.hk").file != "" is return "repo named *.hk is not a file" end
+    if !error::is_err(repo::validate_repo_url("http://example.com/x/info.hk")) is return "file over http should be rejected" end
+    if !error::is_err(repo::validate_repo_url("https://example.com/info.hk#sha256=zz")) is return "bad pin should be rejected" end
+    if error::is_err(repo::validate_repo_url("https://example.com/info.hk#sha256=" + string_repeat("a", 64))) is return "valid pin rejected" end
     if repo::version_from_tag("v1.2.0", "cosmic", "") != "1.2.0" is return "root tag" end
     if repo::version_from_tag("cosmic-v1.2.0", "cosmic", "cosmic") != "1.2.0" is return "dir tag with dash" end
     if repo::version_from_tag("cosmic/1.3", "cosmic", "cosmic") != "1.3" is return "dir tag with slash" end
