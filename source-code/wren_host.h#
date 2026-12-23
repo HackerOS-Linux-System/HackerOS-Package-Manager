@@ -1,0 +1,359 @@
+using: 2027
+
+;; Host hooków Wren napisany w H# (edycja 2027) — bez żadnego pliku .c.
+;; VM Wren 0.4.0 to `cache/wren/libwren.a` (`scripts/fetch-wren.sh`).
+;;
+;; Hook widzi tylko moduł "hpm" i sąsiednie `hooks/<modul>.wren`. Cała klasa
+;; `Hpm` przechodzi przez JEDNĄ obcą metodę `Hpm.c_(op, a, b)`, którą obsługuje
+;; `hsh_wren_call` — tam też są kontrole ścieżek i zakaz powłok/interpreterów.
+
+mod utils
+
+get [std::fs] from [*]
+get [std::env] from [*]
+get [std::time] from [*]
+
+extern static [c, "wren"] is
+    include "../cache/wren/src/include/wren.hpp"
+    include "stdio.h"
+    include "stdlib.h"
+    include "string.h"
+    include "unistd.h"
+    include "limits.h"
+    include "sys/stat.h"
+    include "sys/wait.h"
+    include "dirent.h"
+    include "string"
+
+    ;; Zwraca kod wyjścia hooka: 0 ok, 65 błąd kompilacji, 70 błąd wykonania.
+    fn wh_vm(source: string, dir: string, prelude: string, call: ptr, load: ptr, check_only: i32) -> i32 = "{
+        struct Host { const char* dir; const char* prelude; void* call; void* load; };
+        static Host h; h.dir = dir; h.prelude = prelude; h.call = call; h.load = load;
+        WrenConfiguration c; wrenInitConfiguration(&c);
+        c.writeFn = [](WrenVM*, const char* t) { fputs(t, stdout); fflush(stdout); };
+        c.errorFn = [](WrenVM*, WrenErrorType, const char* m, int line, const char* msg) {
+            fprintf(stderr, \"%s:%d: %s\\n\", m ? m : \"wren\", line, msg);
+        };
+        c.loadModuleFn = [](WrenVM*, const char* name) {
+            WrenLoadModuleResult r; memset(&r, 0, sizeof r);
+            if (!strcmp(name, \"hpm\")) { r.source = h.prelude; return r; }
+            char* s = (char*)((char* (*)(const char*, const char*))h.load)(h.dir, name);
+            if (s && *s) r.source = s;
+            return r;
+        };
+        c.bindForeignMethodFn = [](WrenVM*, const char* mod, const char* cls, bool is_static, const char* sig) -> WrenForeignMethodFn {
+            if (strcmp(mod, \"hpm\") || strcmp(cls, \"Hpm\") || !is_static || strcmp(sig, \"c_(_,_,_)\")) return NULL;
+            return [](WrenVM* vm) {
+                const char* a[3];
+                for (int i = 0; i < 3; i++)
+                    a[i] = wrenGetSlotType(vm, i + 1) == WREN_TYPE_STRING ? wrenGetSlotString(vm, i + 1) : \"\";
+                char* out = (char*)((char* (*)(const char*, const char*, const char*))h.call)(a[0], a[1], a[2]);
+                wrenEnsureSlots(vm, 3);
+                char t = out && *out ? out[0] : 'n';
+                const char* v = t == 'n' ? \"\" : out + 1;
+                if (t == 'b') wrenSetSlotBool(vm, 0, *v == '1');
+                else if (t == 'i') wrenSetSlotDouble(vm, 0, atof(v));
+                else if (t == 's') wrenSetSlotString(vm, 0, v);
+                else if (t == 'l') {
+                    wrenSetSlotNewList(vm, 0);
+                    while (*v) {
+                        const char* e = strchr(v, 31);
+                        size_t n = e ? (size_t)(e - v) : strlen(v);
+                        wrenSetSlotBytes(vm, 1, v, n);
+                        wrenInsertInList(vm, 0, -1, 1);
+                        v += n + (e ? 1 : 0);
+                    }
+                }
+                else wrenSetSlotNull(vm, 0);
+                free(out);
+            };
+        };
+        WrenVM* vm = wrenNewVM(&c);
+        int rc = 0;
+        if (check_only) {
+            extern void* wren_compile(WrenVM*, const char*, const char*, bool, bool) __asm__(\"wrenCompileSource\");
+            if (!wren_compile(vm, \"hook\", source, false, true)) rc = 65;
+        } else {
+            WrenInterpretResult r = wrenInterpret(vm, \"hook\", source);
+            rc = r == WREN_RESULT_COMPILE_ERROR ? 65 : r == WREN_RESULT_RUNTIME_ERROR ? 70 : 0;
+        }
+        wrenFreeVM(vm);
+        fflush(stdout);
+        return rc;
+    }"
+
+    ;; realpath najgłębszego istniejącego przodka + reszta; "" gdy w reszcie jest ".."
+    fn wh_resolve(p: string) -> string = "{
+        static std::string out; out.clear();
+        std::string head = p, tail; char buf[PATH_MAX];
+        if (head.empty() || head[0] != '/') return out.c_str();
+        while (!realpath(head.c_str(), buf)) {
+            size_t s = head.find_last_of('/');
+            std::string part = head.substr(s + 1);
+            struct stat st;
+            if (part == \"..\" || lstat(head.c_str(), &st) == 0) return out.c_str();
+            if (!part.empty()) tail = \"/\" + part + tail;
+            head = s == 0 ? \"/\" : head.substr(0, s);
+        }
+        out = std::string(buf) == \"/\" && !tail.empty() ? tail : std::string(buf) + tail;
+        return out.c_str();
+    }"
+
+    ;; argv rozdzielone 0x1F, bez powłoki. `capture` != "" -> stdout do pliku.
+    fn wh_exec(joined: string, capture: string) -> i32 = "{
+        std::string s = joined; char* argv[256]; int n = 0; size_t start = 0;
+        for (size_t i = 0; i <= s.size() && n < 255; i++)
+            if (i == s.size() || s[i] == 31) { argv[n++] = strdup(s.substr(start, i - start).c_str()); start = i + 1; }
+        argv[n] = NULL;
+        fflush(stdout);
+        pid_t pid = fork();
+        if (pid == 0) {
+            if (*capture && !freopen(capture, \"w\", stdout)) _exit(127);
+            execvp(argv[0], argv); _exit(127);
+        }
+        int st = 0;
+        while (waitpid(pid, &st, 0) < 0) {}
+        for (int i = 0; i < n; i++) free(argv[i]);
+        return WIFEXITED(st) ? WEXITSTATUS(st) : 128;
+    }"
+
+    fn wh_is_script(p: string) -> i32 = "{ FILE* f = fopen(p, \"rb\"); if (!f) return 0; int r = fgetc(f) == '#' && fgetc(f) == '!'; fclose(f); return r; }"
+    fn wh_is_link(p: string) -> i32 = "[&]{ struct stat st; return lstat(p, &st) == 0 && S_ISLNK(st.st_mode); }()"
+    fn chmod(path: string, mode: i32) -> i32
+    fn symlink(target: string, link: string) -> i32
+    fn wh_flush_exit(code: i32) = "{ fflush(stdout); fflush(stderr); _exit(code); }"
+    fn wh_log(err: i32, line: string) = "{ FILE* f = err ? stderr : stdout; fputs(line, f); fputc(10, f); fflush(f); }"
+end
+
+fn sep() -> string is return "\x1f" end
+
+;; Klamry są sklejane osobno: H# traktuje `{...}` w napisie jako interpolację.
+fn lb() -> string is return "\x7b" end
+fn rb() -> string is return "\x7d" end
+
+fn method(decl: string, body: string) -> string is
+    return "  static " + decl + " " + lb() + " " + body + " " + rb() + "\n"
+end
+
+fn call(op: string, a: string, b: string) -> string is
+    return "c_(\"" + op + "\", " + a + ", " + b + ")"
+end
+
+fn prelude() -> string is
+    let q: string = "\"\""
+    let mut s: string = "class Hpm " + lb() + "\n  foreign static c_(op, a, b)\n"
+    s = s + method("j_(x)", "\n    if (x is List) return x.join(\"\\x1f\")\n    return x.toString\n ")
+    s = s + method("pkgName", call("env", "\"HPM_PKG_NAME\"", q))
+    s = s + method("pkgVersion", call("env", "\"HPM_PKG_VERSION\"", q))
+    s = s + method("storePath", call("env", "\"HPM_STORE_PATH\"", q))
+    s = s + method("hookType", call("env", "\"HPM_HOOK_TYPE\"", q))
+    s = s + method("home", call("env", "\"HOME\"", q))
+    s = s + method("oldVersion", call("env", "\"HPM_OLD_VERSION\"", q))
+    s = s + method("hasNetwork", call("env", "\"HPM_HOOK_NETWORK\"", q) + " == \"1\"")
+    for op in ["arch", "now"] is
+        s = s + method(op, call(op, q, q))
+    end
+    for op in ["env", "sleep", "log", "warn", "fail", "exit", "exists", "isFile", "isDir", "isLink", "size", "read", "mkdir", "remove", "removeAll", "list", "realpath", "which"] is
+        s = s + method(op + "(a)", call(op, "j_(a)", q))
+    end
+    for op in ["write", "append", "copy", "move", "symlink", "chmod", "join", "exec", "capture", "run"] is
+        s = s + method(op + "(a, b)", call(op, "j_(a)", "j_(b)"))
+    end
+    s = s + method("exec(a)", "exec(a, [])") + method("run(a)", "run(a, [])") + method("capture(a)", "capture(a, [])")
+    return s + rb() + "\n"
+end
+
+fn die(msg: string) is
+    wh_log(1, "hpm hook: " + msg)
+    wh_flush_exit(1)
+end
+
+fn under(p: string, roots: string) -> bool is
+    for r in string_split(roots, ":") is
+        if r != "" && (p == r || string_starts_with(p, r + "/")) is return true end
+    end
+    return false
+end
+
+fn need_read(p: string) -> string is
+    let r: string = wh_resolve(p)
+    if r == "" || !(under(r, env::get_or("HPM_HOOK_RW", "")) || under(r, env::get_or("HPM_HOOK_RO", ""))) is
+        die("read outside the sandbox: " + p)
+    end
+    return r
+end
+
+fn need_write(p: string) -> string is
+    let r: string = wh_resolve(p)
+    if r == "" || !under(r, env::get_or("HPM_HOOK_RW", "")) is die("write outside the sandbox: " + p) end
+    return r
+end
+
+fn env_allowed(n: string) -> bool is
+    for k in ["HOME", "USER", "LOGNAME", "LANG", "PATH", "TMPDIR"] is
+        if n == k is return true end
+    end
+    return string_starts_with(n, "HPM_") || string_starts_with(n, "XDG_")
+end
+
+fn which(name: string) -> string is
+    for d in string_split(env::get_or("PATH", "/usr/bin:/bin"), ":") is
+        let p: string = d + "/" + name
+        if fs::is_file(p) is return p end
+    end
+    return ""
+end
+
+fn run_program(prog: string, args: string, capture: string) -> int is
+    let full: string = if string_contains(prog, "/") then prog else which(prog)
+    if full == "" is return 127 end
+    let real: string = wh_resolve(full)
+    if real == "" is die("cannot resolve program: " + prog) end
+    let parts: [string] = string_split(real, "/")
+    let name: string = parts[array_len(parts) - 1]
+    for banned in ["sh", "bash", "dash", "zsh", "fish", "ksh", "busybox", "env", "xargs", "perl", "ruby", "node", "lua", "awk", "gawk", "mawk", "hl"] is
+        if name == banned is die("shells and interpreters are not allowed in hooks: " + prog) end
+    end
+    if string_starts_with(name, "python") || string_starts_with(name, "lua5") is die("interpreters are not allowed in hooks: " + prog) end
+    let is_script: i32 = wh_is_script(real)
+    if is_script == 1 is die("scripts (#!) are not allowed in hooks: " + prog) end
+    let argv: string = if args == "" then full else full + sep() + args
+    let rc: i32 = wh_exec(argv, capture)
+    return rc
+end
+
+fn yes(b: bool) -> string is
+    if b is return "b1" end
+    return "b0"
+end
+
+fn dispatch(op: string, a: string, b: string) -> string is
+    if op == "env" is
+        if !env_allowed(a) is return "n" end
+        let v: string = env::get_or(a, "")
+        if v == "" is return "n" end
+        return "s" + v
+    end
+    if op == "arch" is
+        if fs::exists("/lib/aarch64-linux-gnu") is return "saarch64" end
+        return "sx86_64"
+    end
+    if op == "now" is return "i" + to_string(time::now_unix()) end
+    if op == "sleep" is
+        let parsed: int? = parse_int(a)
+        let ms: int = parsed.unwrap_or(0)
+        time::sleep_ms(if ms > 30000 then 30000 else ms)
+        return "n"
+    end
+    if op == "log" is wh_log(0, a) return "n" end
+    if op == "warn" is wh_log(1, "warning: " + a) return "n" end
+    if op == "fail" is die(a) end
+    if op == "exit" is
+        let code: int? = parse_int(a)
+        let c: i32 = code.unwrap_or(1)
+        wh_flush_exit(c)
+    end
+    if op == "join" is return "s" + a + "/" + b end
+    if op == "which" is
+        let w: string = which(a)
+        if w == "" is return "n" end
+        return "s" + w
+    end
+    if op == "exists" is return yes(fs::exists(need_read(a))) end
+    if op == "isFile" is return yes(fs::is_file(need_read(a))) end
+    if op == "isDir" is return yes(fs::is_dir(need_read(a))) end
+    if op == "isLink" is
+        let l: i32 = wh_is_link(a)
+        return yes(l == 1)
+    end
+    if op == "size" is return "i" + to_string(fs::size(need_read(a))) end
+    if op == "realpath" is return "s" + need_read(a) end
+    if op == "read" is
+        let p: string = need_read(a)
+        if fs::size(p) > 16 * 1024 * 1024 is die("file larger than 16 MiB: " + a) end
+        return "s" + fs::read(p)
+    end
+    if op == "list" is return "l" + fs::list_dir(need_read(a)).join(sep()) end
+    if op == "write" is
+        if !fs::write(need_write(a), b) is die("write failed: " + a) end
+        return "n"
+    end
+    if op == "append" is
+        if !fs::append(need_write(a), b) is die("append failed: " + a) end
+        return "n"
+    end
+    if op == "mkdir" is utils::mkdir_all(need_write(a)) return "n" end
+    if op == "remove" is
+        need_write(a)
+        fs::remove(a)
+        return "n"
+    end
+    if op == "removeAll" is
+        let p: string = need_write(a)
+        if array_len(string_split(p, "/")) < 4 || p == wh_resolve(env::get_or("HPM_STORE_PATH", "/")) is die("refusing to remove " + a) end
+        fs::rmdir_all(p)
+        return "n"
+    end
+    if op == "copy" is fs::copy(need_read(a), need_write(b)) return "n" end
+    if op == "move" is fs::rename(need_write(a), need_write(b)) return "n" end
+    if op == "symlink" is
+        let rc: i32 = symlink(a, need_write(b))
+        if rc != 0 is die("symlink failed: " + b) end
+        return "n"
+    end
+    if op == "chmod" is
+        let parsed: int? = parse_int(b)
+        let mode: i32 = parsed.unwrap_or(420)
+        let rc2: i32 = chmod(need_write(a), mode)
+        if rc2 != 0 is die("chmod failed: " + a) end
+        return "n"
+    end
+    if op == "exec" is return "i" + to_string(run_program(a, b, "")) end
+    if op == "run" is
+        let code: int = run_program(a, b, "")
+        if code != 0 is die(a + " exited with " + to_string(code)) end
+        return "n"
+    end
+    if op == "capture" is
+        let out: string = fs::temp_file("hpm-capture")
+        defer fs::remove(out)
+        let code2: int = run_program(a, b, out)
+        return "l" + to_string(code2) + sep() + fs::read(out)
+    end
+    die("unknown Hpm operation: " + op)
+    return "n"
+end
+
+#[export_c(name = "hsh_wren_call")]
+fn wren_call(op: string, a: string, b: string) -> string is
+    return dispatch(op, a, b)
+end
+
+#[export_c(name = "hsh_wren_module")]
+fn wren_module(dir: string, name: string) -> string is
+    let n: int = string_len(name)
+    if n == 0 || string_contains(name, "/") || string_contains(name, ".") is return "" end
+    let p: string = dir + "/" + name + ".wren"
+    if !fs::is_file(p) is return "" end
+    return fs::read(p)
+end
+
+fn hook_dir(script_path: string) -> string is
+    let parts: [string] = string_split(script_path, "/")
+    if array_len(parts) < 2 is return "." end
+    return utils::array_slice(parts, 0, array_len(parts) - 1).join("/")
+end
+
+fn vm(script_path: string, check_only: i32) -> int is
+    if !fs::is_file(script_path) is return 66 end
+    let rc: i32 = wh_vm(fs::read(script_path), hook_dir(script_path), prelude(), fn_addr(wren_call), fn_addr(wren_module), check_only)
+    return rc
+end
+
+pub fn run_hook(script_path: string) -> int is
+    return vm(script_path, 0)
+end
+
+pub fn check(script_path: string) -> int is
+    return vm(script_path, 1)
+end
