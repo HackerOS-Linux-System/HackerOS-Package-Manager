@@ -1,11 +1,13 @@
+using: 2027
+
 mod colors
 mod error
 mod state
 mod utils
 mod remove
 
-use "std -> io"  from "io"
-use "std -> fmt" from "fmt"
+get [std::io] from [*]
+get [std::fmt] from [*]
 
 pub fn autoremove() -> error::HpmResult<bool> is
     let lock_r: error::HpmResult<int> = utils::acquire_lock()
@@ -35,17 +37,17 @@ fn autoremove_inner() -> error::HpmResult<bool> is
                     continue
                 end
 
-                write("→ The following packages were installed as dependencies and are no longer needed:\n")
+                writeln("→ The following packages were installed as dependencies and are no longer needed:\n")
                 let mut i: int = 0
                 while i < array_len(orphans) is
-                    write("  – " + colors::white(orphans[i].name) + "@" + orphans[i].version)
+                    writeln("  – " + colors::white(orphans[i].name) + "@" + orphans[i].version)
                     i += 1
                 end
-                write("")
+                writeln("")
 
                 let answer: string = io::read_line("Remove " + to_string(array_len(orphans)) + " package(s)? [y/N] ")
                 if string_lower(string_trim(answer)) != "y" is
-                    write("→ Aborted.")
+                    writeln("→ Aborted.")
                     return error::HpmResult::Ok(true)
                 end
 
@@ -57,7 +59,7 @@ fn autoremove_inner() -> error::HpmResult<bool> is
                         HpmResult::Err(e) => return error::HpmResult::Err(e)
                         HpmResult::Ok(new_s) => is
                             s = new_s
-                            write("  ✔ Removed " + colors::white(orphans[o].name) + "@" + orphans[o].version)
+                            writeln("  ✔ Removed " + colors::white(orphans[o].name) + "@" + orphans[o].version)
                             removed_total = removed_total + 1
                         end
                     end
@@ -66,11 +68,11 @@ fn autoremove_inner() -> error::HpmResult<bool> is
             end
 
             if removed_total == 0 is
-                write("✔ Nothing to remove — no orphaned packages found.")
+                writeln("✔ Nothing to remove — no orphaned packages found.")
             else is
                 let save_r: error::HpmResult<bool> = state::state_save(s)
                 if error::is_err(save_r) is return save_r end
-                write("\n✔ Removed " + to_string(removed_total) + " orphaned package(s).")
+                writeln("\n✔ Removed " + to_string(removed_total) + " orphaned package(s).")
             end
             return error::HpmResult::Ok(true)
         end
