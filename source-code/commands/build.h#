@@ -1,14 +1,16 @@
+using: 2027
+
 mod error
 mod manifest
 mod utils
 mod colors
 mod hooks
 
-use "std -> fs"     from "fs"
-use "std -> fmt"    from "fmt"
-use "std -> env"    from "env"
-use "std -> time"   from "time"
-use "std -> crypto" from "crypto"
+get [std::fs] from [*]
+get [std::fmt] from [*]
+get [std::env] from [*]
+get [std::time] from [*]
+get [std::crypto] from [*]
 
 fn standard_lib_dirs() -> [string] is
     return ["/lib", "/lib64", "/lib32", "/usr/lib", "/usr/lib64", "/usr/lib32"]
@@ -37,31 +39,31 @@ pub fn build(args: [string]) -> error::HpmResult<bool> is
         elsif name == "" && !string_starts_with(a, "-") is
             name = a
         else is
-            write("  ⚠ Unknown build argument: " + a)
+            writeln("  ⚠ Unknown build argument: " + a)
         end
         i += 1
     end
 
-    write("→ Building hpm package...\n")
+    writeln("→ Building hpm package...\n")
 
     if !fs::exists("info.hk") is
         return error::HpmResult::Err(error::HpmError::Manifest(
             "info.hk not found in current directory.\n  Run " + fmt::dim("hpm create") + " to create a new package from scratch."))
     end
 
-    write(pad(fmt::bold("Validating info.hk:"), 40) + "(checking...)")
+    writeln(pad(fmt::bold("Validating info.hk:"), 40) + "(checking...)")
     let mr: error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(".")
     let mut m: manifest::Manifest = manifest::default_manifest("")
     match mr is
         HpmResult::Err(e) => return error::HpmResult::Err(error::HpmError::Manifest("info.hk validation failed: " + error::message(e)))
         HpmResult::Ok(loaded) => m = loaded
     end
-    write(pad(fmt::bold("Validating info.hk:"), 40) + fmt::red("OK"))
+    writeln(pad(fmt::bold("Validating info.hk:"), 40) + fmt::red("OK"))
 
     let validate_r: error::HpmResult<bool> = validate_manifest(m)
     if error::is_err(validate_r) is return validate_r end
 
-    write(pad(fmt::bold("Package structure:"), 40) + "(checking...)")
+    writeln(pad(fmt::bold("Package structure:"), 40) + "(checking...)")
     let has_contents: bool = fs::exists("contents")
     let has_build_toml: bool = fs::exists("build.toml")
     if !has_contents && !has_build_toml is
@@ -69,23 +71,23 @@ pub fn build(args: [string]) -> error::HpmResult<bool> is
             "Package needs either contents/ directory or build.toml\n" +
             "  contents/ — pre-built binary files\n  build.toml — instructions to download or build from source"))
     end
-    write(pad(fmt::bold("Package structure:"), 40) + fmt::red("OK"))
+    writeln(pad(fmt::bold("Package structure:"), 40) + fmt::red("OK"))
 
     ;; Hooki: tylko Wren, ze sprawdzeniem składni tym samym parserem co przy instalacji.
     if fs::exists("hooks") is
-        write(pad(fmt::bold("Hooks (Wren only):"), 40) + "(checking...)")
+        writeln(pad(fmt::bold("Hooks (Wren only):"), 40) + "(checking...)")
         let hook_msgs: [string] = hooks::validate_hooks(".")
         let mut hmi: int = 0
-        while hmi < array_len(hook_msgs) is write("  " + hook_msgs[hmi]) hmi += 1 end
+        while hmi < array_len(hook_msgs) is writeln("  " + hook_msgs[hmi]) hmi += 1 end
         if hooks::has_errors(hook_msgs) is
             return error::HpmResult::Err(error::HpmError::Manifest(
                 "hooks/ is invalid — HPM hooks are Wren-only (hooks/<name>.wren) and must parse."))
         end
-        write(pad(fmt::bold("Hooks (Wren only):"), 40) + fmt::red("OK"))
+        writeln(pad(fmt::bold("Hooks (Wren only):"), 40) + fmt::red("OK"))
     end
 
     if has_contents is
-        write(pad(fmt::bold("Binary executability:"), 40) + "(checking...)")
+        writeln(pad(fmt::bold("Binary executability:"), 40) + "(checking...)")
         let mut not_exec: [string] = []
         let mut bi: int = 0
         while bi < array_len(m.bins) is
@@ -107,19 +109,19 @@ pub fn build(args: [string]) -> error::HpmResult<bool> is
             bi += 1
         end
         if array_len(not_exec) == 0 is
-            write(pad(fmt::bold("Binary executability:"), 40) + fmt::red("OK"))
+            writeln(pad(fmt::bold("Binary executability:"), 40) + fmt::red("OK"))
         else is
-            write(pad(fmt::bold("Binary executability:"), 40) + "WARNING")
+            writeln(pad(fmt::bold("Binary executability:"), 40) + "WARNING")
             let mut ni: int = 0
             while ni < array_len(not_exec) is
-                write("    ⚠ " + not_exec[ni] + " is not executable")
-                write("      Fix: " + colors::white("git update-index --chmod=+x " + not_exec[ni]))
+                writeln("    ⚠ " + not_exec[ni] + " is not executable")
+                writeln("      Fix: " + colors::white("git update-index --chmod=+x " + not_exec[ni]))
                 ni += 1
             end
         end
     end
 
-    write(pad(fmt::bold("Portability (shared libs):"), 40) + "(checking...)")
+    writeln(pad(fmt::bold("Portability (shared libs):"), 40) + "(checking...)")
     let mut portability_warnings: [string] = []
     let mut pbi: int = 0
     while pbi < array_len(m.bins) is
@@ -137,22 +139,22 @@ pub fn build(args: [string]) -> error::HpmResult<bool> is
         pbi += 1
     end
     if array_len(portability_warnings) == 0 is
-        write(pad(fmt::bold("Portability (shared libs):"), 40) + fmt::red("OK"))
+        writeln(pad(fmt::bold("Portability (shared libs):"), 40) + fmt::red("OK"))
     else is
-        write(pad(fmt::bold("Portability (shared libs):"), 40) + "WARNING")
+        writeln(pad(fmt::bold("Portability (shared libs):"), 40) + "WARNING")
         let mut wi: int = 0
         while wi < array_len(portability_warnings) is
-            write("    ⚠ " + portability_warnings[wi])
+            writeln("    ⚠ " + portability_warnings[wi])
             wi += 1
         end
-        write("    These are dynamic library dependencies OUTSIDE contents/ and outside")
-        write("    standard system library paths — they must also exist on the recipient's")
-        write("    machine, or the binary won't run. Consider static linking (e.g. musl),")
-        write("    or bundling the .so files under contents/ next to the binary.")
+        writeln("    These are dynamic library dependencies OUTSIDE contents/ and outside")
+        writeln("    standard system library paths — they must also exist on the recipient's")
+        writeln("    machine, or the binary won't run. Consider static linking (e.g. musl),")
+        writeln("    or bundling the .so files under contents/ next to the binary.")
     end
 
     if array_len(m.tags) > 0 is
-        write(pad(fmt::bold("Group tags:"), 40) + "(checking...)")
+        writeln(pad(fmt::bold("Group tags:"), 40) + "(checking...)")
         let mut valid: bool = true
         let mut ti: int = 0
         while ti < array_len(m.tags) is
@@ -163,27 +165,27 @@ pub fn build(args: [string]) -> error::HpmResult<bool> is
             let mut labeled: [string] = []
             let mut li: int = 0
             while li < array_len(m.tags) is labeled = array_push(labeled, "@" + m.tags[li]) li += 1 end
-            write(pad(fmt::bold("Group tags:"), 40) + fmt::red("OK") + " [" + fmt::dim(labeled.join(", ")) + "]")
+            writeln(pad(fmt::bold("Group tags:"), 40) + fmt::red("OK") + " [" + fmt::dim(labeled.join(", ")) + "]")
         else is
-            write(pad(fmt::bold("Group tags:"), 40) + "WARNING")
-            write("    Tags should only contain letters, digits, hyphens and underscores.")
+            writeln(pad(fmt::bold("Group tags:"), 40) + "WARNING")
+            writeln("    Tags should only contain letters, digits, hyphens and underscores.")
         end
     end
 
-    write(pad(fmt::bold("Git tag consistency:"), 40) + "(checking...)")
+    writeln(pad(fmt::bold("Git tag consistency:"), 40) + "(checking...)")
     let git_tag: string = get_latest_git_tag()
     if git_tag != "" is
         let tag_ver: string = if string_starts_with(git_tag, "v") then string_slice(git_tag, 1, string_len(git_tag)) else git_tag
         if tag_ver == m.version is
-            write(pad(fmt::bold("Git tag consistency:"), 40) + fmt::red("OK") + " [" + fmt::dim(git_tag) + "]")
+            writeln(pad(fmt::bold("Git tag consistency:"), 40) + fmt::red("OK") + " [" + fmt::dim(git_tag) + "]")
         else is
-            write(pad(fmt::bold("Git tag consistency:"), 40) + "WARNING")
-            write("    Latest git tag: " + fmt::dim(git_tag) + " but info.hk version: " + colors::white(m.version))
-            write("    Create tag: " + colors::white("git tag v" + m.version))
+            writeln(pad(fmt::bold("Git tag consistency:"), 40) + "WARNING")
+            writeln("    Latest git tag: " + fmt::dim(git_tag) + " but info.hk version: " + colors::white(m.version))
+            writeln("    Create tag: " + colors::white("git tag v" + m.version))
         end
     else is
-        write(pad(fmt::bold("Git tag consistency:"), 40) + "NO TAGS")
-        write("    Create a release tag: " + colors::white("git tag v" + m.version))
+        writeln(pad(fmt::bold("Git tag consistency:"), 40) + "NO TAGS")
+        writeln("    Create a release tag: " + colors::white("git tag v" + m.version))
     end
 
     let mut pkg_name: string = name
@@ -191,25 +193,25 @@ pub fn build(args: [string]) -> error::HpmResult<bool> is
     let mut out_path: string = output
     if out_path == "" is out_path = pkg_name + ".hpm" end
 
-    write(pad(fmt::bold("Architecture check:"), 40) + "(checking...)")
+    writeln(pad(fmt::bold("Architecture check:"), 40) + "(checking...)")
     let current_arch: string = os_arch()
     let mut declared_arch: string = manifest::osm_get(m.system_specs, "arch")
     if declared_arch == "" is declared_arch = "any" end
     if declared_arch == "any" || declared_arch == current_arch is
-        write(pad(fmt::bold("Architecture check:"), 40) + fmt::red("OK") + " [" + fmt::dim(declared_arch) + "]")
+        writeln(pad(fmt::bold("Architecture check:"), 40) + fmt::red("OK") + " [" + fmt::dim(declared_arch) + "]")
     else is
-        write(pad(fmt::bold("Architecture check:"), 40) + "MISMATCH")
-        write("    Package declares arch=" + declared_arch + " but building on " + current_arch)
+        writeln(pad(fmt::bold("Architecture check:"), 40) + "MISMATCH")
+        writeln("    Package declares arch=" + declared_arch + " but building on " + current_arch)
     end
 
-    write("")
+    writeln("")
 
     let have_zstd: bool = utils::command_exists("zstd")
     let compress_flag: string = if have_zstd then "-I zstd" else "-z"
     let compress_label: string = if have_zstd then "zstd" else "gzip — zstd not found in PATH"
-    write(pad(fmt::bold("Packaging → " + out_path + " (" + compress_label + "):"), 40) + "(packing...)")
+    writeln(pad(fmt::bold("Packaging → " + out_path + " (" + compress_label + "):"), 40) + "(packing...)")
     if !have_zstd is
-        write("    ℹ Install zstd for smaller archives (optional): " + fmt::dim("apt install zstd"))
+        writeln("    ℹ Install zstd for smaller archives (optional): " + fmt::dim("apt install zstd"))
     end
 
     let tar_cmd: string = "tar " + compress_flag +
@@ -225,7 +227,7 @@ pub fn build(args: [string]) -> error::HpmResult<bool> is
         HpmResult::Err(_)   => tar_ok = false
     end
     if tar_ok is
-        write(pad(fmt::bold("Packaging:"), 40) + fmt::red("OK"))
+        writeln(pad(fmt::bold("Packaging:"), 40) + fmt::red("OK"))
     else is
         return error::HpmResult::Err(error::HpmError::Io("tar packaging failed (tried " + (if have_zstd then "zstd" else "gzip") + ")"))
     end
@@ -233,10 +235,10 @@ pub fn build(args: [string]) -> error::HpmResult<bool> is
     if fs::exists(out_path) is
         let size: int = fs::size(out_path)
         let human: string = human_size(size)
-        write(pad(fmt::bold("Archive size:"), 40) + fmt::red(human))
+        writeln(pad(fmt::bold("Archive size:"), 40) + fmt::red(human))
     end
 
-    write(pad(fmt::bold("SHA-256 checksum:"), 40) + "(hashing...)")
+    writeln(pad(fmt::bold("SHA-256 checksum:"), 40) + "(hashing...)")
     let checksum_r: error::HpmResult<string> = utils::compute_file_hash(out_path)
     let mut checksum: string = ""
     match checksum_r is
@@ -245,56 +247,56 @@ pub fn build(args: [string]) -> error::HpmResult<bool> is
     end
     let checksum_path: string = out_path + ".sha256"
     fs::write(checksum_path, checksum + "  " + out_path + "\n")
-    write(pad(fmt::bold("SHA-256 checksum:"), 40) + fmt::red("OK"))
-    write(pad("", 40) + fmt::dim(checksum_path))
+    writeln(pad(fmt::bold("SHA-256 checksum:"), 40) + fmt::red("OK"))
+    writeln(pad("", 40) + fmt::dim(checksum_path))
 
     let mut sig_path: string = ""
     if sign_key != "" is
-        write(pad(fmt::bold("GPG signature (" + sign_key + "):"), 40) + "(signing...)")
+        writeln(pad(fmt::bold("GPG signature (" + sign_key + "):"), 40) + "(signing...)")
         let sig_r: error::HpmResult<string> = sign_gpg_detached(out_path, sign_key)
         match sig_r is
             HpmResult::Ok(path) => is
-                write(pad(fmt::bold("GPG signature:"), 40) + fmt::red("OK"))
-                write(pad("", 40) + fmt::dim(path))
+                writeln(pad(fmt::bold("GPG signature:"), 40) + fmt::red("OK"))
+                writeln(pad("", 40) + fmt::dim(path))
                 sig_path = path
             end
             HpmResult::Err(e) => is
-                write(pad(fmt::bold("GPG signature:"), 40) + "FAILED")
-                write("    ⚠ " + error::message(e))
-                write("    Package built successfully, but unsigned — continuing.")
+                writeln(pad(fmt::bold("GPG signature:"), 40) + "FAILED")
+                writeln("    ⚠ " + error::message(e))
+                writeln("    Package built successfully, but unsigned — continuing.")
             end
         end
     end
 
-    write("")
-    write(fmt::red("✔") + " Package built: " + colors::white(out_path))
-    write("")
-    write(fmt::bold("Package summary:"))
-    write("  name    = " + colors::white(m.name))
-    write("  version = " + fmt::red(m.version))
-    write("  author  = " + fmt::dim(m.authors))
-    write("  license = " + fmt::dim(m.license))
-    if array_len(m.bins) > 0 is write("  bins    = " + fmt::dim(m.bins.join(", "))) end
+    writeln("")
+    writeln(fmt::red("✔") + " Package built: " + colors::white(out_path))
+    writeln("")
+    writeln(fmt::bold("Package summary:"))
+    writeln("  name    = " + colors::white(m.name))
+    writeln("  version = " + fmt::red(m.version))
+    writeln("  author  = " + fmt::dim(m.authors))
+    writeln("  license = " + fmt::dim(m.license))
+    if array_len(m.bins) > 0 is writeln("  bins    = " + fmt::dim(m.bins.join(", "))) end
     if array_len(m.tags) > 0 is
         let mut labeled2: [string] = []
         let mut li2: int = 0
         while li2 < array_len(m.tags) is labeled2 = array_push(labeled2, "@" + m.tags[li2]) li2 += 1 end
-        write("  tags    = " + fmt::dim(labeled2.join(", ")))
+        writeln("  tags    = " + fmt::dim(labeled2.join(", ")))
     end
-    write("")
-    write(fmt::bold("Next steps:"))
-    write("  1. " + colors::white("git tag v" + m.version + " && git push origin main --tags"))
-    write("  2. Create a GitHub Release for tag " + colors::white("v" + m.version) + " and attach:")
-    write("       " + fmt::dim(out_path))
-    write("       " + fmt::dim(checksum_path))
-    if sig_path != "" is write("       " + fmt::dim(sig_path)) end
-    write("     Then anyone can run:")
-    write("       " + colors::white("hpm install " + m.name + " --release"))
-    write("     to fetch this exact .hpm from your Releases instead of cloning the repo.")
-    write("  3. Submit a PR to the HPM package index to register your package.")
-    write("     The maintainer will add your repo URL to repo.json (unchanged format —")
-    write("     just the git repo URL; hpm figures out whether to use git or a release .hpm).")
-    write("")
+    writeln("")
+    writeln(fmt::bold("Next steps:"))
+    writeln("  1. " + colors::white("git tag v" + m.version + " && git push origin main --tags"))
+    writeln("  2. Create a GitHub Release for tag " + colors::white("v" + m.version) + " and attach:")
+    writeln("       " + fmt::dim(out_path))
+    writeln("       " + fmt::dim(checksum_path))
+    if sig_path != "" is writeln("       " + fmt::dim(sig_path)) end
+    writeln("     Then anyone can run:")
+    writeln("       " + colors::white("hpm install " + m.name + " --release"))
+    writeln("     to fetch this exact .hpm from your Releases instead of cloning the repo.")
+    writeln("  3. Submit a PR to the HPM package index to register your package.")
+    writeln("     The maintainer will add your repo URL to repo.json (unchanged format —")
+    writeln("     just the git repo URL; hpm figures out whether to use git or a release .hpm).")
+    writeln("")
 
     return error::HpmResult::Ok(true)
 end
@@ -386,12 +388,12 @@ fn validate_manifest(m: manifest::Manifest) -> error::HpmResult<bool> is
     end
 
     let mut wi: int = 0
-    while wi < array_len(warnings) is write("  ⚠ " + warnings[wi]) wi += 1 end
+    while wi < array_len(warnings) is writeln("  ⚠ " + warnings[wi]) wi += 1 end
 
     if array_len(errors) > 0 is
-        write("")
+        writeln("")
         let mut ei: int = 0
-        while ei < array_len(errors) is write("  " + fmt::red("✗") + " " + errors[ei]) ei += 1 end
+        while ei < array_len(errors) is writeln("  " + fmt::red("✗") + " " + errors[ei]) ei += 1 end
         return error::HpmResult::Err(error::HpmError::Manifest("info.hk validation failed with " + to_string(array_len(errors)) + " error(s)"))
     end
     return error::HpmResult::Ok(true)
