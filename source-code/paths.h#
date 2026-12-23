@@ -1,7 +1,9 @@
+using: 2027
+
 mod utils
 
-use "std -> env" from "env"
-use "std -> fs"  from "fs"
+get [std::env] from [*]
+get [std::fs] from [*]
 
 fn home_or_root() -> string is
     let h: string = env::home()
