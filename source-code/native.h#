@@ -1,87 +1,184 @@
+using: 2027
+
+;; Warstwa natywna hpm — od 1.1 bez plików .c i bez third_party w repozytorium:
+;;   * archiwa tar/zip  — libarchive wołane wprost z bloku `extern` (edycja 2027)
+;;   * hooki Wren       — `wren_host.h#`
+;;   * squashfs         — OPCJONALNE narzędzia systemu (mksquashfs, unsquashfs,
+;;                        squashfuse, fusermount3). Bez nich pakiety zostają
+;;                        nieskompresowane i działają normalnie.
+
 mod error
+mod utils
+mod wren_host
 
-;; ── libhpm_native.a — jedyna biblioteka natywna hpm, linkowana STATYCZNIE ──────
-;;
-;; Jeden zmergowany archiwum (patrz `native/Makefile`):
-;;   libsquashfs (zapis)  libsquashfuse_ll + libfuse3 (odczyt/montowanie)
-;;   libarchive (tar/zip) zstd lz4 lzma zlib lzo2 bz2
-;;   + wbudowany Wren 0.4.0 i host hooków (`native/hpm_wren.c`)
-;;
-;; Dzięki temu hpm NIE potrzebuje już zewnętrznych `mksquashfs`, `squashfuse`,
-;; `fusermount`, `tar`, `unzip` ani żadnego interpretera hooków.
-;;
-;; Typy: C `int` = `i32` (zwrot ujemny = błąd; powód w `hpm_last_error()`).
+get [std::fs] from [*]
 
-extern static [c, "hpm_native"] is
-    fn hpm_last_error() -> string
-    fn hpm_squash_pack(src_dir: string, out_image: string, comp: string, level: i32) -> i32
-    fn hpm_squash_extract(image: string, dest_dir: string) -> i32
-    fn hpm_squash_probe(image: string) -> i32
-    fn hpm_squash_mount(image: string, mountpoint: string, pidfile: string) -> i32
-    fn hpm_squash_unmount(mountpoint: string, pidfile: string) -> i32
-    fn hpm_squash_is_mounted(mountpoint: string) -> i32
-    fn hpm_archive_extract(archive: string, dest_dir: string, strip: i32) -> i32
-    fn hpm_wren_run_hook(script_path: string) -> i32
-    fn hpm_wren_check(script_path: string) -> i32
+;; Kolejność bloków = kolejność linkowania (libarchive przed swoimi zależnościami).
+extern static [c, "archive"] is
+    include "archive.h"
+    include "archive_entry.h"
+    include "sys/stat.h"
+    include "string"
+
+    ;; "" = sukces, inaczej komunikat błędu. Odrzuca ścieżki absolutne, "..",
+    ;; urządzenia oraz (twarde i miękkie) linki wychodzące poza katalog.
+    fn ar_extract(archive_path: string, dest: string, strip: i32) -> string = "{
+        static std::string err; err.clear();
+        auto strip_path = [strip](const char* p) -> const char* {
+            while (*p == '/') p++;
+            for (int k = 0; k < strip; k++) { const char* s = strchr(p, '/'); if (!s) return (const char*)0; p = s + 1; while (*p == '/') p++; }
+            return *p ? p : (const char*)0;
+        };
+        auto safe = [](const std::string& p) {
+            if (p.empty() || p[0] == '/') return false;
+            std::string w = \"/\" + p + \"/\";
+            return w.find(\"/../\") == std::string::npos;
+        };
+        auto link_ok = [](const std::string& entry, const char* target) {
+            if (!target || !*target || target[0] == '/') return false;
+            int depth = 0;
+            for (size_t i = 0; i < entry.size(); i++) if (entry[i] == '/' && i && entry[i-1] != '/') depth++;
+            std::string t = target; size_t st = 0;
+            while (st <= t.size()) {
+                size_t e = t.find('/', st); if (e == std::string::npos) e = t.size();
+                std::string part = t.substr(st, e - st);
+                if (part == \"..\") { if (--depth < 0) return false; }
+                else if (!part.empty() && part != \".\") depth++;
+                st = e + 1;
+            }
+            return true;
+        };
+        mkdir(dest, 0755);
+        struct archive* a = archive_read_new();
+        struct archive* w = archive_write_disk_new();
+        archive_read_support_filter_gzip(a); archive_read_support_filter_bzip2(a);
+        archive_read_support_filter_xz(a); archive_read_support_filter_zstd(a);
+        archive_read_support_filter_lz4(a);
+        archive_read_support_format_tar(a); archive_read_support_format_zip(a);
+        archive_write_disk_set_options(w, ARCHIVE_EXTRACT_TIME | ARCHIVE_EXTRACT_PERM |
+            ARCHIVE_EXTRACT_SECURE_NODOTDOT | ARCHIVE_EXTRACT_SECURE_SYMLINKS);
+        struct archive_entry* e; int r = ARCHIVE_FATAL;
+        if (archive_read_open_filename(a, archive_path, 1 << 16) != ARCHIVE_OK)
+            err = std::string(\"cannot open archive: \") + archive_error_string(a);
+        while (err.empty() && ((r = archive_read_next_header(a, &e)) == ARCHIVE_OK || r == ARCHIVE_WARN)) {
+            const char* orig = archive_entry_pathname(e);
+            const char* rel = orig ? strip_path(orig) : (const char*)0;
+            if (!rel) { archive_read_data_skip(a); continue; }
+            if (!safe(rel)) { err = std::string(\"unsafe path: \") + orig; break; }
+            unsigned type = archive_entry_filetype(e);
+            if (type != AE_IFREG && type != AE_IFDIR && type != AE_IFLNK) { archive_read_data_skip(a); continue; }
+            if (type == AE_IFLNK && !link_ok(rel, archive_entry_symlink(e))) { err = std::string(\"symlink leaves the package: \") + rel; break; }
+            const char* hl = archive_entry_hardlink(e);
+            if (hl) {
+                const char* h = strip_path(hl);
+                if (!h || !safe(h)) { err = std::string(\"unsafe hardlink: \") + orig; break; }
+                archive_entry_set_hardlink(e, (std::string(dest) + \"/\" + h).c_str());
+            }
+            archive_entry_set_pathname(e, (std::string(dest) + \"/\" + rel).c_str());
+            archive_entry_set_mode(e, archive_entry_mode(e) & ~(unsigned)(S_ISUID | S_ISGID | S_ISVTX));
+            archive_entry_set_uid(e, 0); archive_entry_set_gid(e, 0);
+            archive_entry_set_uname(e, NULL); archive_entry_set_gname(e, NULL);
+            if (archive_write_header(w, e) != ARCHIVE_OK) { err = archive_error_string(w); break; }
+            const void* buf; size_t len; la_int64_t off; int d;
+            while ((d = archive_read_data_block(a, &buf, &len, &off)) == ARCHIVE_OK)
+                if (archive_write_data_block(w, buf, len, off) != ARCHIVE_OK) { err = archive_error_string(w); break; }
+            if (err.empty() && d != ARCHIVE_EOF) err = archive_error_string(a);
+            archive_write_finish_entry(w);
+        }
+        if (err.empty() && r != ARCHIVE_EOF) err = archive_error_string(a) ? archive_error_string(a) : \"broken archive\";
+        archive_read_free(a); archive_write_free(w);
+        return err.c_str();
+    }"
 end
 
-pub fn last_error() -> string is
-    return hpm_last_error()
+extern static [c, "nettle"] is
+end
+extern static [c, "acl"] is
+end
+extern static [c, "attr"] is
+end
+extern static [c, "bz2"] is
+end
+extern static [c, "zstd"] is
+end
+extern static [c, "lz4"] is
+end
+extern static [c, "lzma"] is
+end
+extern static [c, "z"] is
 end
 
-;; Ujemny kod z C -> HpmError::Io z komunikatem biblioteki.
-pub fn check_io(rc: i32) -> error::HpmResult<bool> is
-    if rc < 0 is
-        return error::HpmResult::Err(error::HpmError::Io(hpm_last_error()))
-    end
+;; ── archiwa ───────────────────────────────────────────────────────────
+
+pub fn archive_extract(archive: string, dest_dir: string, strip: int) -> error::HpmResult<bool> is
+    let s: i32 = if strip < 0 then 0 else strip
+    let msg: string = ar_extract(archive, dest_dir, s)
+    if msg != "" is return error::HpmResult::Err(error::HpmError::Io("archive: " + msg)) end
     return error::HpmResult::Ok(true)
+end
+
+;; ── squashfs (narzędzia opcjonalne) ──────────────────────────────────
+
+fn tool(cmd: string, args: [string]) -> error::HpmResult<bool> is
+    if !utils::command_exists(cmd) is
+        return error::HpmResult::Err(error::HpmError::Io("'" + cmd + "' is not installed (packages: squashfs-tools squashfuse fuse3)"))
+    end
+    let r: error::HpmResult<int> = utils::run_command(cmd, args)
+    match r is
+        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Ok(code) => is
+            if code != 0 is return error::HpmResult::Err(error::HpmError::Io(cmd + " exited with code " + to_string(code))) end
+            return error::HpmResult::Ok(true)
+        end
+    end
 end
 
 pub fn squash_pack(src_dir: string, out_image: string, comp: string, level: int) -> error::HpmResult<bool> is
-    let lv: i32 = level
-    return check_io(hpm_squash_pack(src_dir, out_image, comp, lv))
+    ;; bez unsquashfs nie byłoby jak odczytać obrazu bez FUSE — wtedy nie pakujemy
+    if !utils::command_exists("unsquashfs") is
+        return error::HpmResult::Err(error::HpmError::Io("squashfs-tools not installed"))
+    end
+    let mut args: [string] = [src_dir, out_image, "-noappend", "-no-progress", "-quiet", "-comp", comp]
+    if level > 0 && comp != "xz" is
+        args = array_push(args, "-Xcompression-level")
+        args = array_push(args, to_string(level))
+    end
+    return tool("mksquashfs", args)
 end
 
 pub fn squash_extract(image: string, dest_dir: string) -> error::HpmResult<bool> is
-    return check_io(hpm_squash_extract(image, dest_dir))
+    return tool("unsquashfs", ["-f", "-n", "-q", "-d", dest_dir, image])
 end
 
 pub fn squash_probe(image: string) -> bool is
-    let rc: i32 = hpm_squash_probe(image)
-    return rc == 0
+    let r: error::HpmResult<bool> = tool("unsquashfs", ["-s", "-q", image])
+    return !error::is_err(r)
 end
 
 pub fn squash_mount(image: string, mountpoint: string, pidfile: string) -> error::HpmResult<bool> is
-    return check_io(hpm_squash_mount(image, mountpoint, pidfile))
+    return tool("squashfuse", [image, mountpoint])
 end
 
 pub fn squash_is_mounted(mountpoint: string) -> bool is
-    let rc: i32 = hpm_squash_is_mounted(mountpoint)
-    return rc == 1
+    let r: error::HpmResult<bool> = tool("mountpoint", ["-q", mountpoint])
+    return !error::is_err(r)
 end
 
 pub fn squash_unmount(mountpoint: string, pidfile: string) -> error::HpmResult<bool> is
-    return check_io(hpm_squash_unmount(mountpoint, pidfile))
+    return tool("fusermount3", ["-u", mountpoint])
 end
 
-;; tar(.gz|.bz2|.xz|.zst|.lz4) i zip — bez zewnętrznego `tar`/`unzip`.
-pub fn archive_extract(archive: string, dest_dir: string, strip: int) -> error::HpmResult<bool> is
-    let s: i32 = strip
-    return check_io(hpm_archive_extract(archive, dest_dir, s))
-end
+;; ── hooki Wren ───────────────────────────────────────────────────────
 
-;; Sprawdza składnię hooka Wren bez uruchamiania. Ok(true) albo Err z komunikatem.
 pub fn wren_check(script_path: string) -> error::HpmResult<bool> is
-    let rc: i32 = hpm_wren_check(script_path)
+    let rc: int = wren_host::check(script_path)
     if rc != 0 is
-        return error::HpmResult::Err(error::HpmError::Sandbox(hpm_last_error()))
+        return error::HpmResult::Err(error::HpmError::Sandbox("Wren compile error in " + script_path + " (details above)"))
     end
     return error::HpmResult::Ok(true)
 end
 
-;; Tylko w procesie potomnym, PO nałożeniu piaskownicy (Landlock/seccomp/rlimit).
-;; Zwraca kod wyjścia hooka: 0 ok · 1 Hpm.fail · 65 błąd kompilacji · 70 błąd wykonania.
+;; Tylko w procesie potomnym, PO nałożeniu piaskownicy.
 pub fn wren_run_hook(script_path: string) -> int is
-    let rc: i32 = hpm_wren_run_hook(script_path)
-    return rc
+    return wren_host::run_hook(script_path)
 end
