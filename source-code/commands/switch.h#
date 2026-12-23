@@ -1,3 +1,5 @@
+using: 2027
+
 mod colors
 mod error
 mod utils
@@ -7,8 +9,8 @@ mod squash
 mod manifest
 mod installer
 
-use "std -> fs"  from "fs"
-use "std -> fmt" from "fmt"
+get [std::fs] from [*]
+get [std::fmt] from [*]
 
 pub fn switch_version(package: string, version: string) -> error::HpmResult<bool> is
     let lock_r: error::HpmResult<int> = utils::acquire_lock()
@@ -65,7 +67,7 @@ fn switch_inner(package: string, version: string) -> error::HpmResult<bool> is
                 HpmResult::Err(_) => is end
             end
 
-            write(fmt::red("✔") + " Switched " + colors::white(package) + " to version " + colors::white(version))
+            writeln(fmt::red("✔") + " Switched " + colors::white(package) + " to version " + colors::white(version))
             return error::HpmResult::Ok(true)
         end
     end
