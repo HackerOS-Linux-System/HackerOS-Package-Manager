@@ -1,3 +1,5 @@
+using: 2027
+
 mod native
 
 extern static [c] is
@@ -95,7 +97,7 @@ pub fn exec_child(interpreter: string, arg1: string) is
 end
 
 ;; Tylko w dziecku, PO nałożeniu restrykcji: uruchamia hook Wren w tym samym
-;; procesie (wbudowany VM z `libhpm_native.a`) i kończy proces jego kodem wyjścia.
+;; procesie (host w `wren_host.h#`) i kończy proces jego kodem wyjścia.
 ;; Nie wraca. Żaden zewnętrzny interpreter nie jest już potrzebny ani wołany —
 ;; Wren jest JEDYNYM językiem hooków (patrz `hooks.h#`).
 pub fn exec_wren_child(script_path: string) is
