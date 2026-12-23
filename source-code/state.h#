@@ -1,11 +1,13 @@
+using: 2027
+
 mod error
 mod db
 mod utils
 
-use "std -> time" from "time"
-use "std -> fs"   from "fs"
-use "std -> path" from "path"
-use "std -> sort" from "sort"
+get [std::time] from [*]
+get [std::fs] from [*]
+get [std::path] from [*]
+get [std::sort] from [*]
 
 pub struct VersionInfo is
     pub name:               string
