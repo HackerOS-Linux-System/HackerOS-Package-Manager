@@ -1,3 +1,6 @@
+using: 2027
+
+mod recipe
 mod colors
 mod error
 mod state
@@ -7,11 +10,11 @@ mod hooks
 mod squash
 mod paths
 
-use "std -> fs"   from "fs"
-use "std -> fmt"  from "fmt"
-use "std -> io"   from "io"
-use "std -> env"  from "env"
-use "std -> time" from "time"
+get [std::fs] from [*]
+get [std::fmt] from [*]
+get [std::io] from [*]
+get [std::env] from [*]
+get [std::time] from [*]
 
 pub fn remove(spec: string) -> error::HpmResult<bool> is
     let lock_r: error::HpmResult<int> = utils::acquire_lock()
@@ -45,15 +48,15 @@ fn remove_inner(spec: string) -> error::HpmResult<bool> is
                 let other_versions_exist: bool = array_len(state::versions_of(s.packages, pkg_name)) > 1
                 let remaining_rdeps: [string] = if version != "" && !other_versions_exist then [] else rdeps
                 if array_len(remaining_rdeps) > 0 is
-                    write("⚠ The following packages depend on " + colors::white(pkg_name) + ":")
+                    writeln("⚠ The following packages depend on " + colors::white(pkg_name) + ":")
                     let mut i: int = 0
                     while i < array_len(remaining_rdeps) is
-                        write("  → " + remaining_rdeps[i])
+                        writeln("  → " + remaining_rdeps[i])
                         i += 1
                     end
                     let answer: string = io::read_line("Remove anyway? [y/N] ")
                     if string_lower(string_trim(answer)) != "y" is
-                        write("→ Aborted.")
+                        writeln("→ Aborted.")
                         return error::HpmResult::Ok(true)
                     end
                 end
@@ -67,7 +70,7 @@ fn remove_inner(spec: string) -> error::HpmResult<bool> is
                     HpmResult::Err(e) => return error::HpmResult::Err(e)
                     HpmResult::Ok(new_s) => is
                         s = new_s
-                        write(fmt::red("✔") + " " + colors::white(pkg_name) + "@" + colors::white(version) + " removed")
+                        writeln(fmt::red("✔") + " " + colors::white(pkg_name) + "@" + colors::white(version) + " removed")
                     end
                 end
             else is
@@ -81,7 +84,7 @@ fn remove_inner(spec: string) -> error::HpmResult<bool> is
                     end
                     i += 1
                 end
-                write(fmt::red("✔") + " " + colors::white(pkg_name) + " removed")
+                writeln(fmt::red("✔") + " " + colors::white(pkg_name) + " removed")
             end
 
             let save_r: error::HpmResult<bool> = state::state_save(s)
@@ -172,6 +175,8 @@ pub fn remove_version(pkg_name: string, version: string, s: state::State) -> err
         HpmResult::Err(_) => is end
     end
 
+    if is_last_version is recipe::revert(pkg_name) end
+
     squash::unmount(pkg_path)
     fs::rmdir_all(pkg_path)
     squash::remove_sidecar(pkg_path)
@@ -198,7 +203,7 @@ pub fn remove_version(pkg_name: string, version: string, s: state::State) -> err
                 i += 1
             end
             utils::set_current_version(pkg_dir, newest)
-            write("  → Switched current to " + colors::white(newest))
+            writeln("  → Switched current to " + colors::white(newest))
         end
     end
 
