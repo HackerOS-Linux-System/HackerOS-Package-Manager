@@ -1,13 +1,13 @@
 using: 2027
 
-mod error
+get [bit::colors] from [*]
+mod hpm_error
 mod utils
 mod manifest
 mod sandbox
 mod native
 
 get [std::fs] from [*]
-get [std::fmt] from [*]
 
 ;; ── Hooki pakietów: WYŁĄCZNIE Wren ────────────────────────────────────
 ;;
@@ -134,16 +134,16 @@ fn unsupported_message(kind: HookKind, files: [string]) -> string is
         "  Rewrite it as hooks/" + base_name(kind) + hook_extension() + " (see the Hooks section of README.md for the Hpm API)."
 end
 
-pub fn run_hook(dir: string, kind: HookKind, ctx: HookContext, m: manifest::Manifest) -> error::HpmResult<bool> is
+pub fn run_hook(dir: string, kind: HookKind, ctx: HookContext, m: manifest::Manifest) -> hpm_error::HpmResult<bool> is
     let hf: HookFile = find_hook_file(dir, kind)
     if !hf.found is
         let bad: [string] = find_unsupported_for(dir, kind)
         if array_len(bad) > 0 is
             let msg: string = unsupported_message(kind, bad)
-            writeln(fmt::dim("  ✘ " + msg))
-            return error::HpmResult::Err(error::HpmError::Sandbox(msg))
+            writeln(colors::dim("  ✘ " + msg))
+            return hpm_error::HpmResult::Err(hpm_error::HpmError::Sandbox(msg))
         end
-        return error::HpmResult::Ok(false)
+        return hpm_error::HpmResult::Ok(false)
     end
 
     let net_note: string = if m.sandbox.hooks_network then ", network: allowed" else ""
@@ -160,17 +160,17 @@ pub fn run_hook(dir: string, kind: HookKind, ctx: HookContext, m: manifest::Mani
         env_vars = array_push(env_vars, env_pair("HPM_OLD_VERSION", ctx.old_version))
     end
 
-    let run_result: error::HpmResult<sandbox::SandboxOutput> = sandbox::run_hook_sandboxed(
+    let run_result: hpm_error::HpmResult<sandbox::SandboxOutput> = sandbox::run_hook_sandboxed(
         dir, m, hf.path, env_vars, hook_timeout_secs())
 
     match run_result is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(output) => is
             if output.stdout != "" is
                 let out_lines: [string] = string_split(output.stdout, "\n")
                 let mut oi: int = 0
                 while oi < array_len(out_lines) is
-                    if out_lines[oi] != "" is writeln("    " + fmt::dim(out_lines[oi])) end
+                    if out_lines[oi] != "" is writeln("    " + colors::dim(out_lines[oi])) end
                     oi += 1
                 end
             end
@@ -178,24 +178,24 @@ pub fn run_hook(dir: string, kind: HookKind, ctx: HookContext, m: manifest::Mani
                 let err_lines: [string] = string_split(output.stderr, "\n")
                 let mut ei: int = 0
                 while ei < array_len(err_lines) is
-                    if err_lines[ei] != "" is writeln("    " + fmt::dim("hook: ") + err_lines[ei]) end
+                    if err_lines[ei] != "" is writeln("    " + colors::dim("hook: ") + err_lines[ei]) end
                     ei += 1
                 end
             end
 
             if output.exit_code == 0 is
                 writeln("  ✔ Hook " + display(kind) + " completed")
-                return error::HpmResult::Ok(true)
+                return hpm_error::HpmResult::Ok(true)
             else is
                 let reason: string = exit_reason(output.exit_code)
                 if blocks_on_failure(kind) is
-                    return error::HpmResult::Err(error::HpmError::Sandbox(
+                    return hpm_error::HpmResult::Err(hpm_error::HpmError::Sandbox(
                         "Hook '" + display(kind) + "' failed (" + reason + ").\n" +
                         "  Pre-install/pre-remove hooks block the operation on failure.\n" +
                         "  Fix hooks/" + base_name(kind) + hook_extension() + " or remove it to skip the hook."))
                 else is
-                    writeln(fmt::dim("  ⚠ Hook '" + display(kind) + "' failed (" + reason + "), continuing"))
-                    return error::HpmResult::Ok(true)
+                    writeln(colors::dim("  ⚠ Hook '" + display(kind) + "' failed (" + reason + "), continuing"))
+                    return hpm_error::HpmResult::Ok(true)
                 end
             end
         end
@@ -220,9 +220,9 @@ end
 ;; Kopiuje hooki z src do dest przy instalacji — tylko pliki Wren. Pliki w
 ;; innych językach NIE są kopiowane (i tak by nie zadziałały), a użytkownik
 ;; dostaje ostrzeżenie.
-pub fn install_hooks(src_dir: string, dest_dir: string) -> error::HpmResult<bool> is
+pub fn install_hooks(src_dir: string, dest_dir: string) -> hpm_error::HpmResult<bool> is
     let hooks_src: string = src_dir + "/hooks"
-    if !fs::exists(hooks_src) is return error::HpmResult::Ok(true) end
+    if !fs::exists(hooks_src) is return hpm_error::HpmResult::Ok(true) end
 
     let hooks_dst: string = dest_dir + "/hooks"
     utils::mkdir_all(hooks_dst)
@@ -237,12 +237,12 @@ pub fn install_hooks(src_dir: string, dest_dir: string) -> error::HpmResult<bool
                 let dst_path: string = hooks_dst + "/" + name
                 fs::copy(src_path, dst_path)
             else is
-                writeln(fmt::dim("  ⚠ Skipping hooks/" + name + " — hooks are Wren-only (.wren)"))
+                writeln(colors::dim("  ⚠ Skipping hooks/" + name + " — hooks are Wren-only (.wren)"))
             end
         end
         i += 1
     end
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
 ;; ── Walidacja (hpm build / hpm dev) ───────────────────────────────────
@@ -273,10 +273,10 @@ pub fn validate_hooks(dir: string) -> [string] is
                 msgs = array_push(msgs, "warning: hooks/" + filename +
                     " is not a hook name (" + valid_bases().join(", ") + ") and cannot be imported (module names: letters, digits, '_' and '-')")
             end
-            let chk: error::HpmResult<bool> = native::wren_check(path)
+            let chk: hpm_error::HpmResult<bool> = native::wren_check(path)
             match chk is
                 HpmResult::Err(e) => is
-                    msgs = array_push(msgs, "error: hooks/" + filename + " — " + error::message(e))
+                    msgs = array_push(msgs, "error: hooks/" + filename + " — " + hpm_error::message(e))
                 end
                 HpmResult::Ok(_) => is end
             end
