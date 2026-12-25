@@ -1,6 +1,6 @@
 using: 2027
 
-mod error
+mod hpm_error
 mod manifest
 mod utils
 mod sandbox_ffi
@@ -32,10 +32,12 @@ pub fn limits_for_build() -> ResourceLimits is
     return ResourceLimits { cpu_secs: 0, mem_bytes: 8 * 1024 * 1024 * 1024, nproc: 8192 }
 end
 
+;; RLIMIT_NPROC liczy WSZYSTKIE procesy i wątki użytkownika, nie tylko hooka,
+;; więc niski limit (było 256) na zwykłym pulpicie blokuje każdy fork.
 ;; Hooki — mocno ograniczone: krótkie skrypty pomocnicze, nie powinny
 ;; kompilować kodu ani ściągać dużych plików.
 pub fn limits_for_hook() -> ResourceLimits is
-    return ResourceLimits { cpu_secs: 120, mem_bytes: 512 * 1024 * 1024, nproc: 256 }
+    return ResourceLimits { cpu_secs: 120, mem_bytes: 512 * 1024 * 1024, nproc: 8192 }
 end
 
 fn clone_newnet() -> i64 is return 1073741824 end ;; 0x40000000
@@ -87,6 +89,11 @@ fn apply_landlock(path: string, extra_paths: [string], full_gui: bool) is
             landlock::allow_path(rs, "/bin", ro_access)
             landlock::allow_path(rs, "/sbin", ro_access)
             landlock::allow_path(rs, "/tmp", fs_access)
+            ;; Bez tego pada każde `>/dev/null` w skrypcie budującym.
+            let dev_access: int = landlock_consts::access_fs_read_file() | landlock_consts::access_fs_write_file()
+            for dev in ["/dev/null", "/dev/zero", "/dev/random", "/dev/urandom"] is
+                landlock::allow_path(rs, dev, dev_access)
+            end
             ;; Dodatkowe ścieżki zadeklarowane w `sandbox.filesystem` manifestu.
             let mut i: int = 0
             while i < array_len(extra_paths) is
@@ -127,11 +134,36 @@ fn apply_seccomp() is
         "fcntl", "clock_gettime", "clock_nanosleep", "nanosleep", "ftruncate", "fsync",
         "getrandom", "umask", "lseek", "pread64", "write", "read", "close", "exit", "exit_group",
     ]
+    ;; Zwykłe operacje, których potrzebują `sh`, `make`, `git` i kompilator przy
+    ;; budowaniu pakietu. Celowo NIE ma tu ptrace, mount, unshare, setns, bpf,
+    ;; perf, keyctl, modułów jądra ani io_uring.
+    let build_tools: [string] = [
+        "getuid", "geteuid", "getgid", "getegid", "getppid", "getpgrp", "getpgid", "getsid",
+        "getgroups", "getresuid", "getresgid", "setresuid", "setresgid", "chdir", "fchdir", "readv", "writev", "pwrite64",
+        "statfs", "fstatfs", "utime", "utimes", "utimensat", "link", "linkat", "truncate", "creat",
+        "chown", "fchown", "lchown", "fchownat", "flock", "fdatasync", "fallocate", "fadvise64",
+        "copy_file_range", "sendfile", "splice", "mknod", "mknodat", "mremap", "madvise", "msync",
+        "memfd_create", "membarrier", "kill", "tgkill", "setpgid", "setsid", "getrlimit",
+        "setrlimit", "getrusage", "times", "sysinfo", "sched_yield", "sched_getaffinity",
+        "getpriority", "alarm", "pause", "setitimer", "getitimer", "restart_syscall",
+        "rt_sigsuspend", "rt_sigpending", "rt_sigtimedwait", "ppoll", "pselect6", "epoll_pwait",
+        "eventfd2", "time", "clock_getres", "sendmsg", "recvmsg", "sendmmsg", "recvmmsg",
+        "getsockname", "getpeername", "shutdown", "socketpair", "accept", "getxattr", "lgetxattr",
+        "fgetxattr", "listxattr", "llistxattr", "flistxattr", "setxattr", "lsetxattr", "fsetxattr",
+    ]
+    for name in build_tools is
+        rules = rules::allow(rules, name)
+    end
     let mut i: int = 0
     while i < array_len(extra) is
         rules = rules::allow(rules, extra[i])
         i += 1
     end
+    ;; arch_prctl (x86_64: 158) nie ma w tabeli nazw libseccomp, więc
+    ;; `allow("arch_prctl")` po cichu nic nie dodaje, a bez tego glibc kończy
+    ;; każdy uruchomiony program kodem 127.
+    rules = rules::allow_nr(rules, 158)
+    rules = rules::allow_nr(rules, 157) ;; prctl — też brakuje w tabeli
     install::install(rules, consts::action_errno(1)) ;; default: EPERM zamiast zabicia procesu
 end
 
@@ -177,7 +209,7 @@ pub fn hook_ro_roots() -> string is
 end
 
 pub fn run_hook_sandboxed(dir: string, m: manifest::Manifest, hook_path: string,
-                          env_vars: [[string]], timeout_secs: int) -> error::HpmResult<SandboxOutput> is
+                          env_vars: [[string]], timeout_secs: int) -> hpm_error::HpmResult<SandboxOutput> is
     let stdout_path: string = fs::temp_file("hpm-hook-out")
     let stderr_path: string = fs::temp_file("hpm-hook-err")
     let limits: ResourceLimits = limits_for_hook()
@@ -205,9 +237,9 @@ pub fn run_hook_sandboxed(dir: string, m: manifest::Manifest, hook_path: string,
     if fs::exists(stderr_path) is fs::remove(stderr_path) end
 
     if code < 0 is
-        return error::HpmResult::Err(error::HpmError::Sandbox("fork() failed while sandboxing hook"))
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Sandbox("fork() failed while sandboxing hook"))
     end
-    return error::HpmResult::Ok(SandboxOutput { stdout: out, stderr: err, exit_code: code })
+    return hpm_error::HpmResult::Ok(SandboxOutput { stdout: out, stderr: err, exit_code: code })
 end
 
 ;; ── `hpm run` / `hpm dev ... run` — wykonanie binarki/komend paczki ────
@@ -215,7 +247,7 @@ end
 fn env_pairs_none() -> [[string]] is return [] end
 
 ;; Odpowiednik `exec_direct` (SandboxMode::None) — bez żadnej izolacji.
-fn exec_direct(m: manifest::Manifest, path: string, bin: string, extra_args: [string]) -> error::HpmResult<int> is
+fn exec_direct(m: manifest::Manifest, path: string, bin: string, extra_args: [string]) -> hpm_error::HpmResult<int> is
     let full_bin: string = path + "/" + bin
     return utils::run_command(full_bin, extra_args)
 end
@@ -228,7 +260,7 @@ end
 ;; wprost na `utils::run_command` (dziedziczy fd 0/1/2 od hpm) OPAKOWANA w
 ;; `apply_*` nałożone na TEN SAM proces powłoki, którą `system()` i tak
 ;; tworzy jako świeże dziecko.
-fn run_isolated(m: manifest::Manifest, path: string, bin: string, extra_args: [string], allow_network: bool) -> error::HpmResult<int> is
+fn run_isolated(m: manifest::Manifest, path: string, bin: string, extra_args: [string], allow_network: bool) -> hpm_error::HpmResult<int> is
     let full_bin: string = path + "/" + bin
     let stdout_path: string = fs::temp_file("hpm-run-out")
     let stderr_path: string = fs::temp_file("hpm-run-err")
@@ -255,10 +287,10 @@ fn run_isolated(m: manifest::Manifest, path: string, bin: string, extra_args: [s
         writeln(fs::read(stderr_path))
         fs::remove(stderr_path)
     end
-    return error::HpmResult::Ok(code)
+    return hpm_error::HpmResult::Ok(code)
 end
 
-pub fn setup_sandbox(path: string, m: manifest::Manifest, is_install: bool, bin: string, extra_args: [string]) -> error::HpmResult<int> is
+pub fn setup_sandbox(path: string, m: manifest::Manifest, is_install: bool, bin: string, extra_args: [string]) -> hpm_error::HpmResult<int> is
     match pick_mode(m) is
         SandboxMode::None   => return exec_direct(m, path, bin, extra_args)
         SandboxMode::Compat => return run_isolated(m, path, bin, extra_args, m.sandbox.network)
@@ -268,25 +300,25 @@ end
 
 ;; Odpowiednik `run_commands` — wykonuje listę poleceń budowania jako
 ;; jeden skrypt powłoki (`sh -e`), w piaskownicy.
-pub fn run_commands(path: string, m: manifest::Manifest, commands: [string]) -> error::HpmResult<bool> is
+pub fn run_commands(path: string, m: manifest::Manifest, commands: [string]) -> hpm_error::HpmResult<bool> is
     let script: string = path + "/run_commands.sh"
     ;; `run_isolated` nie zmienia katalogu roboczego, a polecenia budowania są
     ;; względne (`./_hpm_build.sh`, `sh scripts/...`) — stąd jawne `cd`.
     let quoted_dir: string = "'" + string_replace(path, "'", "'\\''") + "'"
     fs::write(script, "#!/bin/sh\nset -e\ncd " + quoted_dir + "\n" + commands.join("\n") + "\n")
-    let exec_r: error::HpmResult<bool> = utils::make_executable(script)
-    if error::is_err(exec_r) is return exec_r end
+    let exec_r: hpm_error::HpmResult<bool> = utils::make_executable(script)
+    if hpm_error::is_err(exec_r) is return exec_r end
 
-    let result: error::HpmResult<int> = run_isolated(m, path, "run_commands.sh", [], m.sandbox.network)
+    let result: hpm_error::HpmResult<int> = run_isolated(m, path, "run_commands.sh", [], m.sandbox.network)
     if fs::exists(script) is fs::remove(script) end
 
     match result is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(code) => is
             if code != 0 is
-                return error::HpmResult::Err(error::HpmError::Sandbox("build command failed with exit code " + to_string(code)))
+                return hpm_error::HpmResult::Err(hpm_error::HpmError::Sandbox("build command failed with exit code " + to_string(code)))
             end
-            return error::HpmResult::Ok(true)
+            return hpm_error::HpmResult::Ok(true)
         end
     end
 end
