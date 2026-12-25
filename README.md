@@ -321,7 +321,14 @@ A `[recipe]` section in `info.hk` installs tools without scripts
 | `git.N => "URL TAG SUBDIR DEST"` | copy a directory from a tagged repo |
 | `flatpak => ids` | `flatpak --user` from Flathub |
 | `box`, `box_image`, `box_packages`, `box_export`, `box_privileged` | rootless distrobox (pacman) |
-| `apt`, `system.N`, `service`, `session.N` | changes to `/` — **always asks first** |
+| `apt`, `dnf`, `system.N`, `service`, `session.N` | changes to `/` — **always asks first** |
+| `sddm.N => "DIR Name"`, `sddm_theme => Name` | SDDM theme in `/usr/local` — asks first |
+| `unpack.N => "URL SHA256 DIR"` | download an archive and extract it into the package |
+| `extract.N => "ARCHIVE DIR"` | extract an archive shipped inside the package |
+| `tree.N => "DIR ~/path"` | copy a directory, only if the target does not exist |
+| `replace.N => "FILE ~/path"` | replace a user file; the original is backed up and restored on remove |
+| `kconfig.N => "~/file Group/Sub key value"` | set one INI key; restored on remove |
+| `requires => programs`, `distro => hackeros`, `note => text` | preconditions and a message |
 | `config.N => "SRC ~/path"` | never overwrites an existing file |
 | `init => "bin/prog arg"` | one-off first run |
 | `unavailable => reason` | listed, but refuses to install |
@@ -333,17 +340,24 @@ yes to the system prompts.
 
 ### Versions from the HackerOS manifest
 
-Packages with `manifest => "<tool>"` in `[recipe]` take their version from
-[`packages/manifest.hk`](https://github.com/HackerOS-Linux-System/HackerOS/blob/main/packages/manifest.hk):
-`bit`, `h-sharp`, `hacker-mode`, `hackeros-builder`, `hackeros-games`, `hammer`.
-After the manifest changes, run this in the repo root and commit the result:
+A single-file entry with `manifest => "<tool>"` in `[recipe]` has **no**
+`version` and no binary URLs in its `info.hk`. hpm reads the version from
+[`packages/manifest.hk`](https://github.com/HackerOS-Linux-System/HackerOS/blob/main/packages/manifest.hk)
+and builds the URLs from `upstream.N => "REPO FILE DEST"` and
+`upstream_git.N => "REPO.git SUBDIR DEST"`. Releasing a new version only needs a
+manifest change.
 
-```sh
-hpm dev sync            # or: hpm dev sync <manifest.hk> <packages-dir> [--force]
-```
+The SHA-256 of each file comes from the GitHub API at install time. If GitHub
+does not answer (rate limit), the install stops; `HPM_ALLOW_UNVERIFIED=1`
+overrides that. `HPM_MANIFEST_URL` points hpm at another manifest.
 
-It downloads each release file and rewrites `version`, URLs and SHA-256 sums.
-A package is changed only if all its files downloaded.
+## LegendaryOS
+
+hpm detects the system from `/etc/os-release`. On Fedora based systems it uses
+`dnf` package names (`rpm_deps` in `[build]`/`[runtime]`, `dnf` in `[recipe]`).
+On atomic systems it installs them with `rpm-ostree` (which blocks
+`bootc upgrade` while they are layered, so hpm asks first) and puts system
+files under `/usr/local/share`.
 
 ## Security model
 
