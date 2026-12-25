@@ -1,0 +1,36 @@
+using: 2027
+
+;; Rozpoznawanie systemu: HackerOS (Debian, apt) i LegendaryOS (Fedora bootc, rpm-ostree).
+
+get [std::fs] from [*]
+
+fn os_value(key: string) -> string is
+    let mut path: string = "/etc/os-release"
+    if !fs::exists(path) is path = "/usr/lib/os-release" end
+    if !fs::exists(path) is return "" end
+    let prefix: string = key + "="
+    for line in string_split(fs::read(path), "\n") is
+        if string_starts_with(line, prefix) is
+            return string_trim(string_replace(string_slice(line, string_len(prefix), string_len(line)), "\"", ""))
+        end
+    end
+    return ""
+end
+
+;; "legendaryos" | "hackeros" | ID z os-release. LegendaryOS celowo ma ID=fedora,
+;; więc tożsamość niesie NAME.
+pub fn os_id() -> string is
+    let name: string = string_lower(os_value("NAME"))
+    if string_contains(name, "legendaryos") is return "legendaryos" end
+    if string_contains(name, "hackeros") is return "hackeros" end
+    return string_lower(os_value("ID"))
+end
+
+pub fn is_fedora() -> bool is
+    return os_value("ID") == "fedora" || string_contains(os_value("ID_LIKE"), "fedora")
+end
+
+;; System atomowy (ostree/bootc): /usr jest tylko do odczytu.
+pub fn is_atomic() -> bool is
+    return fs::exists("/run/ostree-booted")
+end
