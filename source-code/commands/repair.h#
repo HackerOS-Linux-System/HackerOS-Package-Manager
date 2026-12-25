@@ -1,8 +1,8 @@
 using: 2027
 
 mod doctor
-mod error
+mod hpm_error
 
-pub fn repair() -> error::HpmResult<bool> is
+pub fn repair() -> hpm_error::HpmResult<bool> is
     return doctor::repair()
 end
