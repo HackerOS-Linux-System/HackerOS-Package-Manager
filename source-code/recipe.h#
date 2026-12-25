@@ -12,7 +12,17 @@ using: 2027
 ;;   box_export   => bin, bin                    -> ~/.local/bin
 ;;   box / box_image / box_privileged            domyślnie hpm-dev / archlinux / false
 ;;   session.N    => "Nazwa_Sesji [cmd..] bin/x" sesja Wayland, SYSTEM (pyta)
-;;   apt          => pkg                         SYSTEM (pyta)
+;;   apt / dnf    => pkg, pkg                    SYSTEM (pyta): HackerOS / LegendaryOS
+;;   unpack.N     => "URL SHA256 KATALOG"        archiwum rozpakowane do contents/
+;;   extract.N    => "ARCHIWUM KATALOG"          rozpakowanie w store (po instalacji)
+;;   tree.N       => "KATALOG ~/cel"             cały katalog, tylko gdy celu nie ma
+;;   replace.N    => "PLIK ~/cel"                podmiana z kopią; `remove` przywraca
+;;   kconfig.N    => "~/plik Grupa/Pod klucz wartość"   jeden klucz INI; `remove` przywraca
+;;   sddm.N       => "KATALOG Nazwa"             motyw SDDM w /usr/local, SYSTEM (pyta)
+;;   sddm_theme   => Nazwa                       ustawia ten motyw SDDM
+;;   requires     => program, program            bez nich pakietu nie instalujemy
+;;   distro       => hackeros, legendaryos       ograniczenie do systemów
+;;   note         => "tekst"                     wypisywany po instalacji
 ;;   system.N     => "SRC /etc|/usr/..."         SYSTEM (pyta)
 ;;   service      => jednostka.service           SYSTEM (pyta)
 ;;   config.N     => "SRC ~/ścieżka"             nie nadpisuje istniejącego pliku
@@ -23,6 +33,9 @@ mod hpm_error
 mod utils
 mod paths
 mod hk_parser
+mod distro
+mod native
+mod versions
 
 get [std::fs] from [*]
 get [std::env] from [*]
@@ -111,7 +124,19 @@ fn fetch_asset(spec: string, contents: string) -> hpm_error::HpmResult<bool> is
     if array_len(w) != 3 || !string_starts_with(w[0], "https://") || !safe_rel(w[2]) is
         return fail("bad asset entry: " + spec)
     end
-    if string_len(w[1]) != 64 is return fail("asset without a SHA-256 checksum: " + w[0]) end
+    let mut want: string = w[1]
+    let mut unverified: bool = false
+    ;; "github" = pakiet z manifestu: sumę podaje GitHub API
+    if want == "github" is
+        want = versions::github_digest(w[0])
+        if want == "" is
+            if env::get_or("HPM_ALLOW_UNVERIFIED", "") != "1" is
+                return fail("GitHub gave no SHA-256 for " + w[0] + " (API rate limit?). Retry later or set HPM_ALLOW_UNVERIFIED=1.")
+            end
+            unverified = true
+        end
+    end
+    if !unverified && string_len(want) != 64 is return fail("asset without a SHA-256 checksum: " + w[0]) end
     let dest: string = contents + "/" + w[2]
     utils::mkdir_all(parent(dest))
     writeln("  → Downloading " + colors::dim(w[0]))
@@ -121,15 +146,28 @@ fn fetch_asset(spec: string, contents: string) -> hpm_error::HpmResult<bool> is
     match hr is
         HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(h)  => is
-            if h != string_lower(w[1]) is
+            if !unverified && h != string_lower(want) is
                 fs::remove(dest)
-                return fail("SHA-256 mismatch for " + w[0] + "\n  expected " + w[1] + "\n  got      " + h)
+                return fail("SHA-256 mismatch for " + w[0] + "\n  expected " + want + "\n  got      " + h)
             end
         end
     end
-    writeln("  ✔ SHA-256 verified: " + w[2])
+    if unverified is writeln("  ⚠ NOT verified: " + w[2]) else is writeln("  ✔ SHA-256 verified: " + w[2]) end
     if string_starts_with(w[2], "bin/") is utils::make_executable(dest) end
     return hpm_error::HpmResult::Ok(true)
+end
+
+fn fetch_unpack(spec: string, contents: string) -> hpm_error::HpmResult<bool> is
+    let w: [string] = words(spec)
+    if array_len(w) != 3 || !safe_rel(w[2]) is return fail("bad unpack entry: " + spec) end
+    let archive: string = ".download-" + string_replace(w[2], "/", "_")
+    match fetch_asset(w[0] + " " + w[1] + " " + archive, contents) is
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
+        HpmResult::Ok(_)  => is end
+    end
+    defer fs::remove(contents + "/" + archive)
+    utils::mkdir_all(contents + "/" + w[2])
+    return native::archive_extract(contents + "/" + archive, contents + "/" + w[2], 0)
 end
 
 fn fetch_git(spec: string, contents: string) -> hpm_error::HpmResult<bool> is
@@ -149,6 +187,20 @@ end
 pub fn prepare(r: Recipe, src_dir: string) -> hpm_error::HpmResult<bool> is
     let why: string = hk_parser::node_get_str(r.node, "unavailable")
     if why != "" is return fail("this package is not installable yet: " + why) end
+    let allowed: [string] = list(r, "distro")
+    if array_len(allowed) > 0 is
+        let mut ok: bool = false
+        for d in allowed is
+            if d == distro::os_id() is ok = true end
+        end
+        if !ok is return fail("this package is only for: " + allowed.join(", ")) end
+    end
+    for tool in list(r, "requires") is
+        match need(tool) is
+            HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
+            HpmResult::Ok(_)  => is end
+        end
+    end
     if array_len(list(r, "flatpak")) > 0 is
         match need("flatpak") is
             HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
@@ -165,6 +217,12 @@ pub fn prepare(r: Recipe, src_dir: string) -> hpm_error::HpmResult<bool> is
     utils::mkdir_all(contents)
     for a in entries(r, "asset") is
         match fetch_asset(a, contents) is
+            HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
+            HpmResult::Ok(_)  => is end
+        end
+    end
+    for u in entries(r, "unpack") is
+        match fetch_unpack(u, contents) is
             HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
             HpmResult::Ok(_)  => is end
         end
@@ -287,25 +345,86 @@ fn sessions(pkg: string, r: Recipe, dest_dir: string) -> [string] is
     return files
 end
 
+;; Na systemie atomowym /usr/share jest tylko do odczytu — używamy /usr/local/share.
+fn localize(d: string) -> string is
+    if !distro::is_atomic() is return d end
+    for dir in ["wayland-sessions/", "applications/"] is
+        if string_starts_with(d, "/usr/share/" + dir) is return string_replace(d, "/usr/share/", "/usr/local/share/") end
+    end
+    return d
+end
+
+fn sddm_dir() -> string is return "/usr/local/share/sddm/themes" end
+
+fn do_sddm(pkg: string, r: Recipe, dest_dir: string) -> hpm_error::HpmResult<bool> is
+    for spec in entries(r, "sddm") is
+        let w: [string] = words(spec)
+        if array_len(w) != 2 || !safe_rel(w[0]) || !safe_token(w[1]) || string_contains(w[1], "/") is
+            return fail("bad sddm entry: " + spec)
+        end
+        let to: string = sddm_dir() + "/" + w[1]
+        if fs::exists(to) is
+            writeln("  ℹ exists, left alone: " + to)
+            continue
+        end
+        match must("sudo", ["mkdir", "-p", sddm_dir()]) is
+            HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
+            HpmResult::Ok(_)  => is end
+        end
+        match must("sudo", ["cp", "-r", "--", dest_dir + "/" + w[0], to]) is
+            HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
+            HpmResult::Ok(_)  => record(pkg, "systree", to)
+        end
+    end
+    let theme: string = hk_parser::node_get_str(r.node, "sddm_theme")
+    if theme == "" is return hpm_error::HpmResult::Ok(true) end
+    if !safe_token(theme) is return fail("bad sddm theme name") end
+    let conf: string = "/etc/sddm.conf.d/zz-hpm-" + pkg + ".conf"
+    if fs::exists(conf) is return hpm_error::HpmResult::Ok(true) end
+    let tmp: string = fs::temp_file("hpm-sddm")
+    defer fs::remove(tmp)
+    fs::write(tmp, "[Theme]\nThemeDir=" + sddm_dir() + "\nCurrent=" + theme + "\n")
+    match must("sudo", ["install", "-Dm644", tmp, conf]) is
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
+        HpmResult::Ok(_)  => record(pkg, "system", conf)
+    end
+    return hpm_error::HpmResult::Ok(true)
+end
+
 ;; Zmiany w "/" — zawsze z pełną listą i pytaniem; odmowa = pominięcie.
 fn do_system(pkg: string, r: Recipe, dest_dir: string) -> hpm_error::HpmResult<bool> is
-    let apt: [string] = list(r, "apt")
+    let fedora: bool = distro::is_fedora()
+    let pkgs: [string] = if fedora then list(r, "dnf") else list(r, "apt")
+    if fedora && array_len(pkgs) == 0 && array_len(list(r, "apt")) > 0 is
+        writeln("  ⚠ no Fedora package names listed; check these yourself: " + list(r, "apt").join(", "))
+    end
+    ;; motyw logowania tylko tam, gdzie SDDM jest (COSMIC go nie ma)
+    let sddm: bool = array_len(entries(r, "sddm")) > 0 && utils::command_exists("sddm")
     let mut files: [string] = entries(r, "system")
     for f in sessions(pkg, r, dest_dir) is files = array_push(files, f) end
     let service: string = hk_parser::node_get_str(r.node, "service")
-    if array_len(apt) == 0 && array_len(files) == 0 && service == "" is return hpm_error::HpmResult::Ok(true) end
+    if array_len(pkgs) == 0 && array_len(files) == 0 && service == "" && !sddm is return hpm_error::HpmResult::Ok(true) end
 
     writeln("\n  " + colors::yellow("This package also wants to change the system (sudo):"))
-    for p in apt is writeln("    apt install " + p) end
+    for p in pkgs is writeln("    install package " + p) end
+    if sddm is writeln("    set the SDDM login theme (in " + sddm_dir() + ")") end
     for f in files is writeln("    copy " + f) end
+    if fedora && array_len(pkgs) > 0 is utils::rpm_warning() end
     if service != "" is writeln("    enable service " + service) end
     if !ask("  Allow these changes?") is
         writeln("  ⚠ Skipped system changes — the user-space part stays installed.")
         return hpm_error::HpmResult::Ok(true)
     end
-    for p in apt is
-        if !safe_token(p) is return fail("bad apt package: " + p) end
-        if !run("dpkg", ["-s", p]) is
+    for p in pkgs is
+        if !safe_token(p) is return fail("bad package name: " + p) end
+        if fedora is
+            if !utils::rpm_installed(p) is
+                match utils::install_rpms([p]) is
+                    HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
+                    HpmResult::Ok(_)  => record(pkg, "rpm", p)
+                end
+            end
+        elsif !run("dpkg", ["-s", p]) is
             match must("sudo", ["apt-get", "install", "-y", "--", p]) is
                 HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
                 HpmResult::Ok(_)  => record(pkg, "apt", p)
@@ -315,13 +434,21 @@ fn do_system(pkg: string, r: Recipe, dest_dir: string) -> hpm_error::HpmResult<b
     for f in files is
         let w: [string] = words(f)
         if array_len(w) != 2 || !system_dest_ok(w[1]) is return fail("refusing system file entry: " + f) end
-        if fs::exists(w[1]) is
-            writeln("  ℹ exists, left alone: " + w[1])
+        let to: string = localize(w[1])
+        let mode: string = if string_starts_with(to, "/usr/local/bin/") then "-Dm755" else "-Dm644"
+        if fs::exists(to) is
+            writeln("  ℹ exists, left alone: " + to)
         else is
-            match must("sudo", ["install", "-Dm644", source_path(w[0], dest_dir), w[1]]) is
+            match must("sudo", ["install", mode, source_path(w[0], dest_dir), to]) is
                 HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
-                HpmResult::Ok(_)  => record(pkg, "system", w[1])
+                HpmResult::Ok(_)  => record(pkg, "system", to)
             end
+        end
+    end
+    if sddm is
+        match do_sddm(pkg, r, dest_dir) is
+            HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
+            HpmResult::Ok(_)  => is end
         end
     end
     if service != "" is
@@ -358,6 +485,177 @@ fn do_config(pkg: string, r: Recipe, dest_dir: string) -> hpm_error::HpmResult<b
     return hpm_error::HpmResult::Ok(true)
 end
 
+;; ── Motywy: pliki w $HOME z możliwością cofnięcia ────────────────────
+
+fn home_path(p: string) -> string is
+    if !string_starts_with(p, "~/") || string_contains(p, "..") is return "" end
+    return env::home() + string_slice(p, 1, string_len(p))
+end
+
+fn has_record(pkg: string, kind: string, prefix: string) -> bool is
+    let path: string = receipt_path(pkg)
+    if !fs::exists(path) is return false end
+    ;; prefiks tylko dla wartości zakończonych "|", inaczej dokładne dopasowanie
+    let want: string = kind + "\t" + prefix
+    for line in string_split(fs::read(path), "\n") is
+        if line == want is return true end
+        if string_ends_with(prefix, "|") && string_starts_with(line, want) is return true end
+    end
+    return false
+end
+
+fn ini_header(group: string) -> string is
+    return "[" + string_replace(group, "/", "][") + "]"
+end
+
+fn ini_get(path: string, header: string, key: string) -> (bool, string) is
+    if !fs::exists(path) is return (false, "") end
+    let mut inside: bool = false
+    for line in string_split(fs::read(path), "\n") is
+        if string_starts_with(line, "[") is
+            inside = string_trim(line) == header
+        elsif inside && string_starts_with(line, key + "=") is
+            return (true, string_slice(line, string_len(key) + 1, string_len(line)))
+        end
+    end
+    return (false, "")
+end
+
+;; present = false usuwa klucz.
+fn ini_put(path: string, header: string, key: string, value: string, present: bool) is
+    let text: string = if fs::exists(path) then fs::read(path) else ""
+    let mut out: [string] = []
+    let mut inside: bool = false
+    let mut done: bool = false
+    for line in string_split(text, "\n") is
+        if string_starts_with(line, "[") is
+            if inside && !done && present is
+                out = array_push(out, key + "=" + value)
+                done = true
+            end
+            inside = string_trim(line) == header
+            out = array_push(out, line)
+        elsif inside && string_starts_with(line, key + "=") is
+            if present && !done is
+                out = array_push(out, key + "=" + value)
+                done = true
+            end
+        else is
+            out = array_push(out, line)
+        end
+    end
+    if !done && present is
+        if !inside is out = array_push(out, header) end
+        out = array_push(out, key + "=" + value)
+    end
+    utils::mkdir_all(parent(path))
+    fs::write(path, out.join("\n"))
+end
+
+;; Działający plasmashell nadpisuje swój układ przy wyjściu, więc zatrzymujemy go na czas zmian.
+fn plasma_stop() -> bool is
+    if !run("systemctl", ["--user", "is-active", "--quiet", "plasma-plasmashell.service"]) is return false end
+    return run("systemctl", ["--user", "stop", "plasma-plasmashell.service"])
+end
+
+fn plasma_start() is
+    run("systemctl", ["--user", "start", "plasma-plasmashell.service"])
+end
+
+fn layout_file() -> string is return "plasma-org.kde.plasma.desktop-appletsrc" end
+
+fn do_trees(pkg: string, r: Recipe, dest_dir: string) -> hpm_error::HpmResult<bool> is
+    for spec in entries(r, "extract") is
+        let w: [string] = words(spec)
+        if array_len(w) != 2 || !safe_rel(w[0]) || !safe_rel(w[1]) is return fail("bad extract entry: " + spec) end
+        utils::mkdir_all(dest_dir + "/" + w[1])
+        match native::archive_extract(dest_dir + "/" + w[0], dest_dir + "/" + w[1], 0) is
+            HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
+            HpmResult::Ok(_)  => is end
+        end
+    end
+    for spec in entries(r, "tree") is
+        let w: [string] = words(spec)
+        if array_len(w) != 2 || !safe_rel(w[0]) is return fail("bad tree entry: " + spec) end
+        let to: string = home_path(w[1])
+        if to == "" is return fail("bad tree destination: " + spec) end
+        let from: string = dest_dir + "/" + w[0]
+        if !fs::exists(from) is return fail("missing source directory: " + from) end
+        let ours: bool = has_record(pkg, "tree", to)
+        if fs::exists(to) && !ours is
+            writeln("  ℹ exists, left alone: " + w[1])
+            continue
+        end
+        if fs::exists(to) is fs::rmdir_all(to) end
+        utils::mkdir_all(parent(to))
+        if !ours is record(pkg, "tree", to) end
+        ;; cp -a zachowuje dowiązania, których w motywach ikon jest dużo
+        match must("cp", ["-a", "--", from, to]) is
+            HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
+            HpmResult::Ok(_)  => is end
+        end
+    end
+    return hpm_error::HpmResult::Ok(true)
+end
+
+fn do_replace(pkg: string, r: Recipe, dest_dir: string) -> hpm_error::HpmResult<bool> is
+    for spec in entries(r, "replace") is
+        let w: [string] = words(spec)
+        if array_len(w) != 2 || !safe_rel(w[0]) is return fail("bad replace entry: " + spec) end
+        let to: string = home_path(w[1])
+        if to == "" is return fail("bad replace destination: " + spec) end
+        let from: string = dest_dir + "/" + w[0]
+        if !fs::exists(from) is return fail("missing source file: " + from) end
+        ;; przy aktualizacji nie ruszamy tego, co użytkownik mógł już zmienić
+        if has_record(pkg, "replace", to + "|") is continue end
+        let mut backup: string = "-"
+        if fs::exists(to) is
+            let dir: string = paths::db_dir() + "/backups/" + pkg
+            utils::mkdir_all(dir)
+            backup = dir + "/" + string_replace(string_slice(w[1], 2, string_len(w[1])), "/", "_")
+            fs::copy(to, backup)
+            if !fs::exists(backup) is return fail("cannot back up " + to) end
+        end
+        utils::mkdir_all(parent(to))
+        record(pkg, "replace", to + "|" + backup)
+        fs::copy(from, to)
+    end
+    return hpm_error::HpmResult::Ok(true)
+end
+
+fn do_kconfig(pkg: string, r: Recipe) -> hpm_error::HpmResult<bool> is
+    for spec in entries(r, "kconfig") is
+        let w: [string] = words(spec)
+        if array_len(w) < 3 is return fail("bad kconfig entry: " + spec) end
+        let file: string = home_path(w[0])
+        if file == "" is return fail("bad kconfig file: " + spec) end
+        let value: string = string_replace(utils::array_slice(w, 3, array_len(w)).join(" "), "~/", env::home() + "/")
+        let header: string = ini_header(w[1])
+        let id: string = file + "|" + w[1] + "|" + w[2] + "|"
+        if has_record(pkg, "kconfig", id) is continue end
+        let (present, old) = ini_get(file, header, w[2])
+        record(pkg, "kconfig", id + (if present then "1" else "0") + "|" + old)
+        ini_put(file, header, w[2], value, true)
+    end
+    return hpm_error::HpmResult::Ok(true)
+end
+
+fn do_theme(pkg: string, r: Recipe, dest_dir: string) -> hpm_error::HpmResult<bool> is
+    match do_trees(pkg, r, dest_dir) is
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
+        HpmResult::Ok(_)  => is end
+    end
+    let mut layout: bool = false
+    for spec in entries(r, "replace") is
+        if string_contains(spec, layout_file()) is layout = true end
+    end
+    let restart: bool = layout && plasma_stop()
+    let mut done: hpm_error::HpmResult<bool> = do_replace(pkg, r, dest_dir)
+    if !hpm_error::is_err(done) is done = do_kconfig(pkg, r) end
+    if restart is plasma_start() end
+    return done
+end
+
 pub fn apply(pkg: string, r: Recipe, dest_dir: string) -> hpm_error::HpmResult<bool> is
     match do_flatpak(pkg, list(r, "flatpak")) is
         HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
@@ -371,6 +669,10 @@ pub fn apply(pkg: string, r: Recipe, dest_dir: string) -> hpm_error::HpmResult<b
         HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(_)  => is end
     end
+    match do_theme(pkg, r, dest_dir) is
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
+        HpmResult::Ok(_)  => is end
+    end
     match do_config(pkg, r, dest_dir) is
         HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(_)  => is end
@@ -381,6 +683,8 @@ pub fn apply(pkg: string, r: Recipe, dest_dir: string) -> hpm_error::HpmResult<b
             writeln("  ⚠ first-run step failed: " + init.join(" "))
         end
     end
+    let note: string = hk_parser::node_get_str(r.node, "note")
+    if note != "" is writeln("  ℹ " + note) end
     return hpm_error::HpmResult::Ok(true)
 end
 
@@ -391,6 +695,7 @@ pub fn revert(pkg: string) is
     if !fs::exists(path) is return end
     let lines: [string] = string_split(fs::read(path), "\n")
     let mut left: string = ""
+    let restart: bool = string_contains(fs::read(path), layout_file()) && plasma_stop()
     let mut i: int = array_len(lines) - 1
     while i >= 0 is
         let f: [string] = string_split(lines[i], "\t")
@@ -408,6 +713,34 @@ pub fn revert(pkg: string) is
             ok = run("distrobox", ["rm", "-f", v])
         elsif kind == "apt" is
             ok = ask("  Remove system package '" + v + "' (installed by hpm)?") && run("sudo", ["apt-get", "remove", "-y", "--", v])
+        elsif kind == "rpm" is
+            let tool: [string] = if distro::is_atomic() then ["rpm-ostree", "uninstall", v] else ["dnf", "remove", "-y", v]
+            ok = ask("  Remove system package '" + v + "' (installed by hpm)?") && run("sudo", tool)
+        elsif kind == "systree" is
+            ok = string_starts_with(v, sddm_dir() + "/") && !string_contains(v, "..") && run("sudo", ["rm", "-rf", "--", v])
+        elsif kind == "tree" is
+            ok = string_starts_with(v, env::home() + "/") && !string_contains(v, "..")
+            if ok && fs::exists(v) is fs::rmdir_all(v) end
+        elsif kind == "replace" is
+            let p: [string] = string_split(v, "|")
+            if array_len(p) != 2 is
+                ok = false
+            elsif p[1] == "-" is
+                if fs::exists(p[0]) is fs::remove(p[0]) end
+            elsif fs::exists(p[1]) is
+                fs::copy(p[1], p[0])
+                fs::remove(p[1])
+            else is
+                ok = false
+            end
+        elsif kind == "kconfig" is
+            let p: [string] = string_split(v, "|")
+            if array_len(p) < 5 is
+                ok = false
+            else is
+                let old: string = utils::array_slice(p, 4, array_len(p)).join("|")
+                ini_put(p[0], ini_header(p[1]), p[2], old, p[3] == "1")
+            end
         elsif kind == "system" is
             ok = run("sudo", ["rm", "-f", "--", v])
         elsif kind == "service" is
@@ -417,6 +750,7 @@ pub fn revert(pkg: string) is
         end
         if !ok is left = lines[i + 1] + "\n" + left end
     end
+    if restart is plasma_start() end
     if left == "" is
         fs::remove(path)
     else is
