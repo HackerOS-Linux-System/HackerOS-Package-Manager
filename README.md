@@ -4,11 +4,27 @@ HPM is the community package manager for HackerOS. It installs, builds, sandboxe
 and manages packages entirely in **your own home directory** — no root required
 for day-to-day use.
 
+## Libraries from bit.io
+
+- **Colors** come from [`colors`](https://github.com/bit-io/colors) (`NO_COLOR`,
+  `TERM=dumb` and `COLORS_LEVEL` are honoured).
+- **Wren hooks** run on [`mwren`](https://github.com/bit-io/mwren); hpm only
+  provides the `Hpm` API and the sandbox checks.
+- **Single-file entry repositories** are created and read with
+  [`git`](https://github.com/bit-io/git), so those entries need no `git` program.
+  Real package repositories still use the `git` program: the library has no
+  network transport and uses its own object format.
+
+The published `mwren` lacks `native/wren`, so `bit install` reports that its
+native build failed. This is expected: `bit build` then runs
+`scripts/prepare-mwren.sh`, which fetches Wren 0.4.0 at a pinned commit, applies
+`patches/wren-0.4.0-mwren-limits.patch` and builds it (needs network once).
+
 ## What's new in 1.1
 
 - **Edition 2027.** All sources are `using: 2027`.
 - **No C files, no `third_party/`.** libarchive and the Wren host are written in
-  H# `extern` blocks; `scripts/fetch-wren.sh` fetches Wren 0.4.0 at a pinned commit.
+  H# `extern` blocks; `scripts/prepare-mwren.sh` fetches Wren 0.4.0 at a pinned commit.
 - **Recipes** replace `hacker unpack` / `hacker pack`: see [Recipes](#recipes).
 - squashfs compression now uses the optional system tools.
 
@@ -275,7 +291,7 @@ The `Hpm` class: `pkgName pkgVersion oldVersion storePath hookType hasNetwork
 home arch env(n) now sleep(ms)` · `log warn fail exit` · `exists isFile isDir
 isLink size read write append mkdir remove removeAll copy move symlink chmod
 list realpath which join` · `exec capture run` (argv lists only).
-`capture` returns `[exitCode, stdout]` (both strings). The implementation is
+`capture` returns `[exitCode, stdout]` (a number and a string). The implementation is
 [`source-code/wren_host.h#`](source-code/wren_host.h#).
 
 Hooks run in the sandbox of the table above; on top of that the host checks
@@ -347,7 +363,7 @@ A package is changed only if all its files downloaded.
 sudo apt install g++ git libarchive-dev nettle-dev libacl1-dev libattr1-dev \
   libbz2-dev libzstd-dev liblz4-dev liblzma-dev zlib1g-dev libseccomp-dev libsqlite3-dev
 bit install        # H# libraries from Bit.hk
-bit build          # runs scripts/fetch-wren.sh first (needs network once)
+bit build          # runs scripts/prepare-mwren.sh first (needs network once)
 hpm dev test       # self-tests
 ```
 
