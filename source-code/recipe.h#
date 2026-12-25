@@ -18,7 +18,8 @@ using: 2027
 ;;   config.N     => "SRC ~/ścieżka"             nie nadpisuje istniejącego pliku
 ;;   init         => "bin/prog arg"              jednorazowo po instalacji
 
-mod error
+get [bit::colors] from [*]
+mod hpm_error
 mod utils
 mod paths
 mod hk_parser
@@ -26,7 +27,6 @@ mod hk_parser
 get [std::fs] from [*]
 get [std::env] from [*]
 get [std::io] from [*]
-get [std::fmt] from [*]
 
 pub struct Recipe is
     pub present: bool
@@ -40,8 +40,8 @@ pub fn load(pkg_dir: string) -> Recipe is
     return Recipe { present: hk_parser::node_has(root, "recipe"), node: hk_parser::node_get(root, "recipe") }
 end
 
-fn fail(msg: string) -> error::HpmResult<bool> is
-    return error::HpmResult::Err(error::HpmError::Manifest(msg))
+fn fail(msg: string) -> hpm_error::HpmResult<bool> is
+    return hpm_error::HpmResult::Err(hpm_error::HpmError::Manifest(msg))
 end
 
 fn list(r: Recipe, key: string) -> [string] is
@@ -76,15 +76,15 @@ fn safe_rel(s: string) -> bool is
 end
 
 fn run(cmd: string, args: [string]) -> bool is
-    let r: error::HpmResult<int> = utils::run_command(cmd, args)
+    let r: hpm_error::HpmResult<int> = utils::run_command(cmd, args)
     match r is
         HpmResult::Ok(code) => return code == 0
         HpmResult::Err(_)   => return false
     end
 end
 
-fn must(cmd: string, args: [string]) -> error::HpmResult<bool> is
-    if run(cmd, args) is return error::HpmResult::Ok(true) end
+fn must(cmd: string, args: [string]) -> hpm_error::HpmResult<bool> is
+    if run(cmd, args) is return hpm_error::HpmResult::Ok(true) end
     return fail(cmd + " " + args.join(" ") + " failed")
 end
 
@@ -99,14 +99,14 @@ fn ask(question: string) -> bool is
     return a == "y" || a == "yes" || a == "t" || a == "tak"
 end
 
-fn need(tool: string) -> error::HpmResult<bool> is
-    if utils::command_exists(tool) is return error::HpmResult::Ok(true) end
+fn need(tool: string) -> hpm_error::HpmResult<bool> is
+    if utils::command_exists(tool) is return hpm_error::HpmResult::Ok(true) end
     return fail("'" + tool + "' is required by this package but is not installed")
 end
 
 ;; ── Etap 1: pobranie plików do <src>/contents ────────────────────────
 
-fn fetch_asset(spec: string, contents: string) -> error::HpmResult<bool> is
+fn fetch_asset(spec: string, contents: string) -> hpm_error::HpmResult<bool> is
     let w: [string] = words(spec)
     if array_len(w) != 3 || !string_starts_with(w[0], "https://") || !safe_rel(w[2]) is
         return fail("bad asset entry: " + spec)
@@ -114,12 +114,12 @@ fn fetch_asset(spec: string, contents: string) -> error::HpmResult<bool> is
     if string_len(w[1]) != 64 is return fail("asset without a SHA-256 checksum: " + w[0]) end
     let dest: string = contents + "/" + w[2]
     utils::mkdir_all(parent(dest))
-    writeln("  → Downloading " + fmt::dim(w[0]))
+    writeln("  → Downloading " + colors::dim(w[0]))
     let ok: bool = run("curl", ["-fL", "--proto", "=https", "--tlsv1.2", "--retry", "3", "--progress-bar", "-o", dest, w[0]])
     if !ok is return fail("download failed: " + w[0]) end
-    let hr: error::HpmResult<string> = utils::compute_file_hash(dest)
+    let hr: hpm_error::HpmResult<string> = utils::compute_file_hash(dest)
     match hr is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(h)  => is
             if h != string_lower(w[1]) is
                 fs::remove(dest)
@@ -129,10 +129,10 @@ fn fetch_asset(spec: string, contents: string) -> error::HpmResult<bool> is
     end
     writeln("  ✔ SHA-256 verified: " + w[2])
     if string_starts_with(w[2], "bin/") is utils::make_executable(dest) end
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
-fn fetch_git(spec: string, contents: string) -> error::HpmResult<bool> is
+fn fetch_git(spec: string, contents: string) -> hpm_error::HpmResult<bool> is
     let w: [string] = words(spec)
     if array_len(w) != 4 || !string_starts_with(w[0], "https://") || !safe_token(w[1]) || !safe_rel(w[2]) || !safe_rel(w[3]) is
         return fail("bad git entry: " + spec)
@@ -146,18 +146,18 @@ fn fetch_git(spec: string, contents: string) -> error::HpmResult<bool> is
     return utils::copy_dir_all(tmp + "/" + w[2], contents + "/" + w[3])
 end
 
-pub fn prepare(r: Recipe, src_dir: string) -> error::HpmResult<bool> is
+pub fn prepare(r: Recipe, src_dir: string) -> hpm_error::HpmResult<bool> is
     let why: string = hk_parser::node_get_str(r.node, "unavailable")
     if why != "" is return fail("this package is not installable yet: " + why) end
     if array_len(list(r, "flatpak")) > 0 is
         match need("flatpak") is
-            HpmResult::Err(e) => return error::HpmResult::Err(e)
+            HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
             HpmResult::Ok(_)  => is end
         end
     end
     if array_len(list(r, "box_packages")) > 0 || hk_parser::node_get_str(r.node, "box") != "" is
         match need("distrobox") is
-            HpmResult::Err(e) => return error::HpmResult::Err(e)
+            HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
             HpmResult::Ok(_)  => is end
         end
     end
@@ -165,17 +165,17 @@ pub fn prepare(r: Recipe, src_dir: string) -> error::HpmResult<bool> is
     utils::mkdir_all(contents)
     for a in entries(r, "asset") is
         match fetch_asset(a, contents) is
-            HpmResult::Err(e) => return error::HpmResult::Err(e)
+            HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
             HpmResult::Ok(_)  => is end
         end
     end
     for g in entries(r, "git") is
         match fetch_git(g, contents) is
-            HpmResult::Err(e) => return error::HpmResult::Err(e)
+            HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
             HpmResult::Ok(_)  => is end
         end
     end
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
 ;; ── Pokwitowanie ─────────────────────────────────────────────────────
@@ -192,10 +192,10 @@ end
 
 ;; ── Etap 2: akcje poza store ─────────────────────────────────────────
 
-fn do_flatpak(pkg: string, ids: [string]) -> error::HpmResult<bool> is
-    if array_len(ids) == 0 is return error::HpmResult::Ok(true) end
+fn do_flatpak(pkg: string, ids: [string]) -> hpm_error::HpmResult<bool> is
+    if array_len(ids) == 0 is return hpm_error::HpmResult::Ok(true) end
     match must("flatpak", ["remote-add", "--user", "--if-not-exists", "flathub", "https://dl.flathub.org/repo/flathub.flatpakrepo"]) is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(_)  => is end
     end
     for id in ids is
@@ -204,17 +204,17 @@ fn do_flatpak(pkg: string, ids: [string]) -> error::HpmResult<bool> is
             writeln("  ℹ already installed (hpm will not remove it): " + id)
         else is
             match must("flatpak", ["install", "--user", "-y", "--noninteractive", "flathub", id]) is
-                HpmResult::Err(e) => return error::HpmResult::Err(e)
+                HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
                 HpmResult::Ok(_)  => record(pkg, "flatpak", id)
             end
         end
     end
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
-fn do_box(pkg: string, r: Recipe) -> error::HpmResult<bool> is
+fn do_box(pkg: string, r: Recipe) -> hpm_error::HpmResult<bool> is
     let pkgs: [string] = list(r, "box_packages")
-    if array_len(pkgs) == 0 && hk_parser::node_get_str(r.node, "box") == "" is return error::HpmResult::Ok(true) end
+    if array_len(pkgs) == 0 && hk_parser::node_get_str(r.node, "box") == "" is return hpm_error::HpmResult::Ok(true) end
     let mut box: string = hk_parser::node_get_str(r.node, "box")
     if box == "" is box = "hpm-dev" end
     let mut image: string = hk_parser::node_get_str(r.node, "box_image")
@@ -223,24 +223,24 @@ fn do_box(pkg: string, r: Recipe) -> error::HpmResult<bool> is
     if !run("distrobox", ["enter", box, "--", "true"]) is
         let mut create: [string] = ["create", "--yes", "--name", box, "--image", image]
         if hk_parser::node_get_bool(r.node, "box_privileged") is
-            writeln("  " + fmt::yellow("⚠ container '" + box + "' is created with --privileged"))
+            writeln("  " + colors::yellow("⚠ container '" + box + "' is created with --privileged"))
             if !ask("  Create it?") is return fail("privileged container declined") end
             create = array_push(create, "--additional-flags")
             create = array_push(create, "--privileged")
         end
         match must("distrobox", create) is
-            HpmResult::Err(e) => return error::HpmResult::Err(e)
+            HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
             HpmResult::Ok(_)  => record(pkg, "box", box)
         end
     end
-    if array_len(pkgs) == 0 is return error::HpmResult::Ok(true) end
+    if array_len(pkgs) == 0 is return hpm_error::HpmResult::Ok(true) end
     let mut args: [string] = ["enter", box, "--", "sudo", "pacman", "-Syu", "--needed", "--noconfirm"]
     for p in pkgs is
         if !safe_token(p) is return fail("bad package name: " + p) end
         args = array_push(args, p)
     end
     match must("distrobox", args) is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(_)  => is end
     end
     for b in list(r, "box_export") is
@@ -253,7 +253,7 @@ fn do_box(pkg: string, r: Recipe) -> error::HpmResult<bool> is
             writeln("  ⚠ could not export " + b)
         end
     end
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
 fn source_path(src: string, dest_dir: string) -> string is
@@ -288,26 +288,26 @@ fn sessions(pkg: string, r: Recipe, dest_dir: string) -> [string] is
 end
 
 ;; Zmiany w "/" — zawsze z pełną listą i pytaniem; odmowa = pominięcie.
-fn do_system(pkg: string, r: Recipe, dest_dir: string) -> error::HpmResult<bool> is
+fn do_system(pkg: string, r: Recipe, dest_dir: string) -> hpm_error::HpmResult<bool> is
     let apt: [string] = list(r, "apt")
     let mut files: [string] = entries(r, "system")
     for f in sessions(pkg, r, dest_dir) is files = array_push(files, f) end
     let service: string = hk_parser::node_get_str(r.node, "service")
-    if array_len(apt) == 0 && array_len(files) == 0 && service == "" is return error::HpmResult::Ok(true) end
+    if array_len(apt) == 0 && array_len(files) == 0 && service == "" is return hpm_error::HpmResult::Ok(true) end
 
-    writeln("\n  " + fmt::yellow("This package also wants to change the system (sudo):"))
+    writeln("\n  " + colors::yellow("This package also wants to change the system (sudo):"))
     for p in apt is writeln("    apt install " + p) end
     for f in files is writeln("    copy " + f) end
     if service != "" is writeln("    enable service " + service) end
     if !ask("  Allow these changes?") is
         writeln("  ⚠ Skipped system changes — the user-space part stays installed.")
-        return error::HpmResult::Ok(true)
+        return hpm_error::HpmResult::Ok(true)
     end
     for p in apt is
         if !safe_token(p) is return fail("bad apt package: " + p) end
         if !run("dpkg", ["-s", p]) is
             match must("sudo", ["apt-get", "install", "-y", "--", p]) is
-                HpmResult::Err(e) => return error::HpmResult::Err(e)
+                HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
                 HpmResult::Ok(_)  => record(pkg, "apt", p)
             end
         end
@@ -319,7 +319,7 @@ fn do_system(pkg: string, r: Recipe, dest_dir: string) -> error::HpmResult<bool>
             writeln("  ℹ exists, left alone: " + w[1])
         else is
             match must("sudo", ["install", "-Dm644", source_path(w[0], dest_dir), w[1]]) is
-                HpmResult::Err(e) => return error::HpmResult::Err(e)
+                HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
                 HpmResult::Ok(_)  => record(pkg, "system", w[1])
             end
         end
@@ -327,18 +327,18 @@ fn do_system(pkg: string, r: Recipe, dest_dir: string) -> error::HpmResult<bool>
     if service != "" is
         if !safe_token(service) is return fail("bad service name") end
         match must("sudo", ["systemctl", "daemon-reload"]) is
-            HpmResult::Err(e) => return error::HpmResult::Err(e)
+            HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
             HpmResult::Ok(_)  => is end
         end
         match must("sudo", ["systemctl", "enable", "--now", service]) is
-            HpmResult::Err(e) => return error::HpmResult::Err(e)
+            HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
             HpmResult::Ok(_)  => record(pkg, "service", service)
         end
     end
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
-fn do_config(pkg: string, r: Recipe, dest_dir: string) -> error::HpmResult<bool> is
+fn do_config(pkg: string, r: Recipe, dest_dir: string) -> hpm_error::HpmResult<bool> is
     for c in entries(r, "config") is
         let w: [string] = words(c)
         if array_len(w) != 2 || !string_starts_with(w[1], "~/") || string_contains(w[1], "..") is
@@ -355,24 +355,24 @@ fn do_config(pkg: string, r: Recipe, dest_dir: string) -> error::HpmResult<bool>
             record(pkg, "config", to)
         end
     end
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
-pub fn apply(pkg: string, r: Recipe, dest_dir: string) -> error::HpmResult<bool> is
+pub fn apply(pkg: string, r: Recipe, dest_dir: string) -> hpm_error::HpmResult<bool> is
     match do_flatpak(pkg, list(r, "flatpak")) is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(_)  => is end
     end
     match do_box(pkg, r) is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(_)  => is end
     end
     match do_system(pkg, r, dest_dir) is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(_)  => is end
     end
     match do_config(pkg, r, dest_dir) is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(_)  => is end
     end
     let init: [string] = words(hk_parser::node_get_str(r.node, "init"))
@@ -381,7 +381,7 @@ pub fn apply(pkg: string, r: Recipe, dest_dir: string) -> error::HpmResult<bool>
             writeln("  ⚠ first-run step failed: " + init.join(" "))
         end
     end
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
 ;; ── Cofanie (w odwrotnej kolejności) ─────────────────────────────────
