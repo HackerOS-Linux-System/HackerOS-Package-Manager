@@ -9,12 +9,6 @@
 [layout]
 -> src => source-code
 
-[build]
--> link => static
--> native          => sh scripts/fetch-wren.sh
--> native-lib-path => cache/wren
--> native-skip-if  => cache/wren/libwren.a
-
 [edition]
 -> edition   => 2027
 
@@ -28,6 +22,9 @@
 -> landlock     => newest
 -> libseccomp   => newest
 -> progress-bar => newest
+-> colors       => newest
+-> git          => newest
+-> mwren        => newest
 
 [commands]
 -> check
