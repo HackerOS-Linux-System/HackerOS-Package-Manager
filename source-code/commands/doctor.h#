@@ -1,6 +1,7 @@
 using: 2027
 
-mod error
+get [bit::colors] from [*]
+mod hpm_error
 mod state
 mod utils
 mod manifest
@@ -8,10 +9,8 @@ mod squash
 mod paths
 mod installer
 mod db
-mod colors
 
 get [std::fs] from [*]
-get [std::fmt] from [*]
 
 struct Report is
     pub oks:      [string]
@@ -23,12 +22,12 @@ fn report_new() -> Report is
     return Report { oks: [], warnings: [], errors: [] }
 end
 
-pub fn doctor() -> error::HpmResult<bool> is
+pub fn doctor() -> hpm_error::HpmResult<bool> is
     writeln("→ Running hpm diagnostics...\n")
 
-    let s_r: error::HpmResult<state::State> = state::state_load()
+    let s_r: hpm_error::HpmResult<state::State> = state::state_load()
     match s_r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(s) => is
             let mut r: Report = report_new()
 
@@ -73,14 +72,14 @@ pub fn doctor() -> error::HpmResult<bool> is
                     if !fs::exists(ver_dir) is
                         r.errors = array_push(r.errors, pkg_name + "@" + info.version + ": directory missing from store (" + ver_dir + ")")
                     else is
-                        let mount_r: error::HpmResult<bool> = squash::ensure_mounted(ver_dir)
-                        if error::is_err(mount_r) is
+                        let mount_r: hpm_error::HpmResult<bool> = squash::ensure_mounted(ver_dir)
+                        if hpm_error::is_err(mount_r) is
                             match mount_r is
-                                HpmResult::Err(e) => r.errors = array_push(r.errors, pkg_name + "@" + info.version + ": could not mount compressed store: " + error::message(e))
+                                HpmResult::Err(e) => r.errors = array_push(r.errors, pkg_name + "@" + info.version + ": could not mount compressed store: " + hpm_error::message(e))
                                 HpmResult::Ok(_)  => is end
                             end
                         else is
-                            let hash_r: error::HpmResult<string> = utils::compute_dir_hash(ver_dir)
+                            let hash_r: hpm_error::HpmResult<string> = utils::compute_dir_hash(ver_dir)
                             match hash_r is
                                 HpmResult::Ok(actual) => is
                                     if actual == info.checksum is
@@ -90,10 +89,10 @@ pub fn doctor() -> error::HpmResult<bool> is
                                             short12(info.checksum) + "\n    computed: " + short12(actual))
                                     end
                                 end
-                                HpmResult::Err(e) => r.warnings = array_push(r.warnings, pkg_name + "@" + info.version + ": could not compute checksum: " + error::message(e))
+                                HpmResult::Err(e) => r.warnings = array_push(r.warnings, pkg_name + "@" + info.version + ": could not compute checksum: " + hpm_error::message(e))
                             end
 
-                            let mr: error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(ver_dir)
+                            let mr: hpm_error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(ver_dir)
                             match mr is
                                 HpmResult::Ok(m) => is
                                     let mut b: int = 0
@@ -175,26 +174,26 @@ pub fn doctor() -> error::HpmResult<bool> is
 
             writeln("→ Summary:\n")
             let mut oi: int = 0
-            while oi < array_len(r.oks) is writeln("  " + fmt::red("✔") + " " + r.oks[oi]) oi += 1 end
+            while oi < array_len(r.oks) is writeln("  " + colors::red("✔") + " " + r.oks[oi]) oi += 1 end
             let mut wi: int = 0
             while wi < array_len(r.warnings) is writeln("  ⚠ " + r.warnings[wi]) wi += 1 end
             let mut xi: int = 0
-            while xi < array_len(r.errors) is writeln("  " + fmt::red("✗") + " " + r.errors[xi]) xi += 1 end
+            while xi < array_len(r.errors) is writeln("  " + colors::red("✗") + " " + r.errors[xi]) xi += 1 end
 
             writeln("")
             let total: int = array_len(r.oks) + array_len(r.warnings) + array_len(r.errors)
             writeln("  Checks:   " + to_string(total))
-            writeln("  " + fmt::red("✔") + " OK:       " + to_string(array_len(r.oks)))
+            writeln("  " + colors::red("✔") + " OK:       " + to_string(array_len(r.oks)))
             writeln("  ⚠ Warnings: " + to_string(array_len(r.warnings)))
-            writeln("  " + fmt::red("✗") + " Errors:   " + to_string(array_len(r.errors)))
+            writeln("  " + colors::red("✗") + " Errors:   " + to_string(array_len(r.errors)))
 
             if array_len(r.errors) > 0 is
-                writeln("\n→ Run " + fmt::dim("hpm repair") + " to attempt automatic repair.")
+                writeln("\n→ Run " + colors::dim("hpm repair") + " to attempt automatic repair.")
             elsif array_len(r.warnings) == 0 is
-                writeln("\n" + fmt::red("✔") + " All checks passed.")
+                writeln("\n" + colors::red("✔") + " All checks passed.")
             end
 
-            return error::HpmResult::Ok(true)
+            return hpm_error::HpmResult::Ok(true)
         end
     end
 end
@@ -214,7 +213,7 @@ fn check_duplicate_wrappers(s: state::State, names: [string], r: Report) -> Repo
         if current_ver != "" is
             let ver_dir: string = paths::store_path() + pkg_name + "/" + current_ver
             squash::ensure_mounted(ver_dir)
-            let mr: error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(ver_dir)
+            let mr: hpm_error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(ver_dir)
             match mr is
                 HpmResult::Ok(m) => is
                     let mut b: int = 0
@@ -284,12 +283,12 @@ end
 
 ;; ── Repair ───────────────────────────────────────────────────────────
 
-pub fn repair() -> error::HpmResult<bool> is
+pub fn repair() -> hpm_error::HpmResult<bool> is
     writeln("→ Running hpm repair...\n")
 
-    let s_r: error::HpmResult<state::State> = state::state_load()
+    let s_r: hpm_error::HpmResult<state::State> = state::state_load()
     match s_r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(s) => is
             let hpm_exe: string = installer::which_hpm_for_wrappers()
             let store: string = paths::store_path()
@@ -317,7 +316,7 @@ pub fn repair() -> error::HpmResult<bool> is
                     end
                     if newest != "" && fs::exists(pkg_dir + "/" + newest) is
                         utils::set_current_version(pkg_dir, newest)
-                        writeln("  " + fmt::red("✔") + " Fixed missing 'current' symlink for " + colors::white(pkg_name) + " → " + fmt::red(newest))
+                        writeln("  " + colors::red("✔") + " Fixed missing 'current' symlink for " + colors::white(pkg_name) + " → " + colors::red(newest))
                         fixed = fixed + 1
                     end
                 end
@@ -333,7 +332,7 @@ pub fn repair() -> error::HpmResult<bool> is
                     let ver_dir: string = store + pkg_name + "/" + current_ver
                     if fs::exists(ver_dir) is
                         squash::ensure_mounted(ver_dir)
-                        let mr: error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(ver_dir)
+                        let mr: hpm_error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(ver_dir)
                         match mr is
                             HpmResult::Ok(m) => is
                                 let mut b: int = 0
@@ -357,7 +356,7 @@ pub fn repair() -> error::HpmResult<bool> is
                                             let content2: string = "#!/bin/sh\nexec " + hpm_exe + " run " + pkg_name + " " + bin_rel + " \"$@\"\n"
                                             fs::write(wrapper, content2)
                                             utils::make_executable(wrapper)
-                                            writeln("  " + fmt::red("✔") + " Repaired wrapper " + paths::bin_dir() + "/" + colors::white(bin_name) + " for " + pkg_name + "@" + current_ver)
+                                            writeln("  " + colors::red("✔") + " Repaired wrapper " + paths::bin_dir() + "/" + colors::white(bin_name) + " for " + pkg_name + "@" + current_ver)
                                             fixed = fixed + 1
                                         else is
                                             writeln("  ⚠ Cannot repair " + paths::bin_dir() + "/" + bin_name + ": binary not found in store")
@@ -385,7 +384,7 @@ pub fn repair() -> error::HpmResult<bool> is
                             let pkg: string = extract_pkg_from_wrapper(content)
                             if pkg != "" && !contains_str(names, pkg) is
                                 fs::remove(path)
-                                writeln("  " + fmt::red("✔") + " Removed stale wrapper " + colors::white(bentries[bi]) + " (package '" + pkg + "' not installed)")
+                                writeln("  " + colors::red("✔") + " Removed stale wrapper " + colors::white(bentries[bi]) + " (package '" + pkg + "' not installed)")
                                 fixed = fixed + 1
                             end
                         end
@@ -403,19 +402,19 @@ pub fn repair() -> error::HpmResult<bool> is
                     let ver_dir: string = store + pkg_name + "/" + current_ver
                     if fs::exists(ver_dir) is
                         squash::ensure_mounted(ver_dir)
-                        let mr: error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(ver_dir)
+                        let mr: hpm_error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(ver_dir)
                         match mr is
                             HpmResult::Ok(m) => is
                                 if m.is_gui || m.sandbox.gui || m.sandbox.full_gui is
                                     let desktop: string = paths::desktop_dir() + "/" + pkg_name + ".desktop"
                                     if !fs::exists(desktop) is
-                                        let dr: error::HpmResult<bool> = installer::install_desktop_integration_pub(ver_dir, m, pkg_name, hpm_exe)
+                                        let dr: hpm_error::HpmResult<bool> = installer::install_desktop_integration_pub(ver_dir, m, pkg_name, hpm_exe)
                                         match dr is
                                             HpmResult::Ok(_) => is
-                                                writeln("  " + fmt::red("✔") + " Restored .desktop for " + colors::white(pkg_name))
+                                                writeln("  " + colors::red("✔") + " Restored .desktop for " + colors::white(pkg_name))
                                                 fixed = fixed + 1
                                             end
-                                            HpmResult::Err(e) => writeln("  ⚠ Could not restore .desktop for " + pkg_name + ": " + error::message(e))
+                                            HpmResult::Err(e) => writeln("  ⚠ Could not restore .desktop for " + pkg_name + ": " + hpm_error::message(e))
                                         end
                                     end
                                 end
@@ -428,11 +427,11 @@ pub fn repair() -> error::HpmResult<bool> is
             end
 
             if fixed == 0 is
-                writeln(fmt::red("✔") + " Nothing needed repair.")
+                writeln(colors::red("✔") + " Nothing needed repair.")
             else is
-                writeln("\n" + fmt::red("✔") + " Repaired " + to_string(fixed) + " issue(s).")
+                writeln("\n" + colors::red("✔") + " Repaired " + to_string(fixed) + " issue(s).")
             end
-            return error::HpmResult::Ok(true)
+            return hpm_error::HpmResult::Ok(true)
         end
     end
 end
