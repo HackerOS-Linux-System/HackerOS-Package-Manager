@@ -1,26 +1,25 @@
 using: 2027
 
-mod error
+get [bit::colors] from [*]
+mod hpm_error
 mod repo
-mod colors
 
-get [std::fmt] from [*]
 
 fn hpm_version() -> string is return "1.1.0" end
 fn hpm_owner() -> string is return "HackerOS-Linux-System" end
 fn hpm_repo() -> string is return "HackerOS-Package-Manager" end
 
-pub fn upgrade() -> error::HpmResult<bool> is
+pub fn upgrade() -> hpm_error::HpmResult<bool> is
     writeln("→ Checking for hpm updates...")
     writeln("  Current version: " + colors::white(hpm_version()))
 
-    let rel_r: error::HpmResult<repo::GithubRelease> = repo::fetch_github_release(hpm_owner(), hpm_repo(), "")
+    let rel_r: hpm_error::HpmResult<repo::GithubRelease> = repo::fetch_github_release(hpm_owner(), hpm_repo(), "")
     match rel_r is
         HpmResult::Err(e) => is
-            writeln("  ⚠ Could not check GitHub Releases: " + error::message(e))
+            writeln("  ⚠ Could not check GitHub Releases: " + hpm_error::message(e))
             writeln("  → You can still update manually:")
             writeln("      git -C <hpm source dir> pull && hpm build && hpm install hpm --release")
-            return error::HpmResult::Ok(true)
+            return hpm_error::HpmResult::Ok(true)
         end
         HpmResult::Ok(release) => is
             let latest: string = if string_starts_with(release.tag_name, "v")
@@ -28,11 +27,11 @@ pub fn upgrade() -> error::HpmResult<bool> is
                 else release.tag_name
 
             if latest == hpm_version() is
-                writeln(fmt::red("✔") + " hpm is already up to date (" + colors::white(hpm_version()) + ").")
-                return error::HpmResult::Ok(true)
+                writeln(colors::red("✔") + " hpm is already up to date (" + colors::white(hpm_version()) + ").")
+                return hpm_error::HpmResult::Ok(true)
             end
 
-            writeln("  " + fmt::bold("New version available:") + " " + fmt::red(latest))
+            writeln("  " + colors::bold("New version available:") + " " + colors::red(latest))
             writeln("")
             writeln("  To upgrade:")
             writeln("    " + colors::white("hpm install hpm@" + latest))
@@ -40,7 +39,7 @@ pub fn upgrade() -> error::HpmResult<bool> is
             writeln("    " + colors::white("hpm install hpm@" + latest + " --release --require-signed"))
             writeln("")
             writeln("  Release notes: https://github.com/" + hpm_owner() + "/" + hpm_repo() + "/releases/tag/" + release.tag_name)
-            return error::HpmResult::Ok(true)
+            return hpm_error::HpmResult::Ok(true)
         end
     end
 end
