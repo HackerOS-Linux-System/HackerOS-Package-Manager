@@ -13,18 +13,20 @@ get [std::path] from [*]
 pub struct BuildInfo is
     pub commands: [string]
     pub deb_deps: [string]
+    pub rpm_deps: [string]
 end
 
 pub fn build_info_default() -> BuildInfo is
-    return BuildInfo { commands: [], deb_deps: [] }
+    return BuildInfo { commands: [], deb_deps: [], rpm_deps: [] }
 end
 
 pub struct RuntimeInfo is
     pub deb_deps: [string]
+    pub rpm_deps: [string]
 end
 
 pub fn runtime_info_default() -> RuntimeInfo is
-    return RuntimeInfo { deb_deps: [] }
+    return RuntimeInfo { deb_deps: [], rpm_deps: [] }
 end
 
 pub struct DesktopInfo is
@@ -306,15 +308,19 @@ impl Manifest is
         let build_sec: hk_parser::HkNode = hk_parser::node_get(config, "build")
         let mut build_commands: [string] = []
         let mut build_deb_deps: [string] = []
+        let mut build_rpm_deps: [string] = []
         if build_sec.is_map is
             build_commands = hk_parser::node_get_string_list(build_sec, "commands")
             build_deb_deps = hk_parser::node_get_string_list(build_sec, "deb_deps")
+            build_rpm_deps = hk_parser::node_get_string_list(build_sec, "rpm_deps")
         end
 
         let runtime_sec: hk_parser::HkNode = hk_parser::node_get(config, "runtime")
         let mut runtime_deb_deps: [string] = []
+        let mut runtime_rpm_deps: [string] = []
         if runtime_sec.is_map is
             runtime_deb_deps = hk_parser::node_get_string_list(runtime_sec, "deb_deps")
+            runtime_rpm_deps = hk_parser::node_get_string_list(runtime_sec, "rpm_deps")
         end
 
         let desktop_sec: hk_parser::HkNode = hk_parser::node_get(config, "desktop")
@@ -342,8 +348,8 @@ impl Manifest is
             conflicts: conflicts, arch: arch, has_hooks: has_hooks,
             sandbox: Sandbox { network: network, filesystem: filesystem, gui: gui, dev: dev, full_gui: full_gui, hooks_network: hooks_network },
             sandbox_disabled: sandbox_disabled, install_commands: install_commands,
-            build: BuildInfo { commands: build_commands, deb_deps: build_deb_deps },
-            runtime: RuntimeInfo { deb_deps: runtime_deb_deps },
+            build: BuildInfo { commands: build_commands, deb_deps: build_deb_deps, rpm_deps: build_rpm_deps },
+            runtime: RuntimeInfo { deb_deps: runtime_deb_deps, rpm_deps: runtime_rpm_deps },
             desktop: desktop,
         })
     end
