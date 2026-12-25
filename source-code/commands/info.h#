@@ -1,38 +1,37 @@
 using: 2027
 
-mod colors
-mod error
+get [bit::colors] from [*]
+mod hpm_error
 mod repo
 mod state
 mod paths
 mod squash
 mod manifest
 
-get [std::fmt] from [*]
 
-pub fn info(package: string) -> error::HpmResult<bool> is
+pub fn info(package: string) -> hpm_error::HpmResult<bool> is
     if package == "" is
-        writeln(fmt::red("✗") + " Usage: hpm info <package>")
+        writeln(colors::red("✗") + " Usage: hpm info <package>")
         exit(1)
     end
 
-    let rm_r: error::HpmResult<repo::RepoManager> = repo::repo_manager_load()
+    let rm_r: hpm_error::HpmResult<repo::RepoManager> = repo::repo_manager_load()
     match rm_r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(rm) => is
-            let s_r: error::HpmResult<state::State> = state::state_load()
+            let s_r: hpm_error::HpmResult<state::State> = state::state_load()
             match s_r is
-                HpmResult::Err(e) => return error::HpmResult::Err(e)
+                HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
                 HpmResult::Ok(s) => is
                     let repo_url: string = repo::get_package_url(rm, package)
                     if repo_url == "" is
-                        return error::HpmResult::Err(error::HpmError::PackageNotFound(
+                        return hpm_error::HpmResult::Err(hpm_error::HpmError::PackageNotFound(
                             package + "' not found in repository index. Run `hpm refresh` to refresh."))
                     end
 
-                    let meta_r: error::HpmResult<repo::PackageMeta> = repo::fetch_package_meta(rm, package)
+                    let meta_r: hpm_error::HpmResult<repo::PackageMeta> = repo::fetch_package_meta(rm, package)
                     match meta_r is
-                        HpmResult::Err(e) => return error::HpmResult::Err(e)
+                        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
                         HpmResult::Ok(meta) => is
                             let build_cfg: repo::BuildConfig = repo::fetch_raw_build_config(repo_url)
                             let installed_ver: string = state::get_current_version(package, paths::store_path())
@@ -41,12 +40,12 @@ pub fn info(package: string) -> error::HpmResult<bool> is
                             let local_versions: [string] = meta.available_versions
 
                             writeln("")
-                            writeln("  ◆ " + fmt::bold(colors::white(package)))
+                            writeln("  ◆ " + colors::bold(colors::white(package)))
                             writeln("  " + repeat("─", 60))
-                            writeln("  " + pad("Version:", 16) + fmt::red(meta.version))
+                            writeln("  " + pad("Version:", 16) + colors::red(meta.version))
                             writeln("  " + pad("Author:", 16) + meta.authors)
                             writeln("  " + pad("License:", 16) + meta.license)
-                            writeln("  " + pad("Repository:", 16) + fmt::dim(repo_url))
+                            writeln("  " + pad("Repository:", 16) + colors::dim(repo_url))
 
                             if array_len(meta.tags) > 0 is
                                 let mut labels: [string] = []
@@ -63,7 +62,7 @@ pub fn info(package: string) -> error::HpmResult<bool> is
                                 if build_cfg.source_type == "download" is
                                     let url: string = build_cfg.download_url
                                     let trimmed: string = if string_len(url) > 50 then string_slice(url, 0, 49) + "…" else url
-                                    build_type = "download (" + fmt::dim(trimmed) + ")"
+                                    build_type = "download (" + colors::dim(trimmed) + ")"
                                 elsif build_cfg.source_type == "build" is
                                     build_type = "build from source"
                                 end
@@ -71,7 +70,7 @@ pub fn info(package: string) -> error::HpmResult<bool> is
                             end
 
                             writeln("")
-                            writeln("  " + fmt::bold("Description:"))
+                            writeln("  " + colors::bold("Description:"))
                             let wrapped: [string] = wrap_text(meta.summary, 65)
                             let mut wi: int = 0
                             while wi < array_len(wrapped) is
@@ -81,13 +80,13 @@ pub fn info(package: string) -> error::HpmResult<bool> is
 
                             writeln("")
                             if installed_ver != "" is
-                                let pin_tag: string = if pinned then " " + fmt::dim("(pinned)") else ""
+                                let pin_tag: string = if pinned then " " + colors::dim("(pinned)") else ""
                                 writeln("  " + pad("Installed:", 16) + colors::white(installed_ver) + pin_tag)
 
                                 let wn: state::WrapperNames = state::wrapper_names_load()
                                 let ver_dir: string = paths::store_path() + package + "/" + installed_ver
                                 squash::ensure_mounted(ver_dir)
-                                let mr: error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(ver_dir)
+                                let mr: hpm_error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(ver_dir)
                                 match mr is
                                     HpmResult::Ok(m) => is
                                         let mut custom: [string] = []
@@ -103,28 +102,28 @@ pub fn info(package: string) -> error::HpmResult<bool> is
                                             b += 1
                                         end
                                         if array_len(custom) > 0 is
-                                            writeln("  " + pad("Wrappers:", 16) + fmt::dim(custom.join(", ")))
+                                            writeln("  " + pad("Wrappers:", 16) + colors::dim(custom.join(", ")))
                                         end
                                     end
                                     HpmResult::Err(_) => is end
                                 end
                             else is
-                                writeln("  " + pad("Installed:", 16) + fmt::red("No"))
+                                writeln("  " + pad("Installed:", 16) + colors::red("No"))
                             end
 
                             if array_len(local_versions) > 0 is
                                 writeln("")
-                                writeln("  " + fmt::bold("Available versions:"))
+                                writeln("  " + colors::bold("Available versions:"))
                                 let mut vi: int = 0
                                 while vi < array_len(local_versions) is
                                     let v: string = local_versions[vi]
-                                    let cur: string = if v == installed_ver then " " + fmt::red("← current") else ""
+                                    let cur: string = if v == installed_ver then " " + colors::red("← current") else ""
                                     writeln("    • " + colors::white(v) + cur)
                                     vi += 1
                                 end
                             else is
                                 writeln("")
-                                writeln("  ℹ Run " + fmt::dim("hpm refresh") + " or " + fmt::dim("hpm install " + package + "@<ver>") + " to see all versions.")
+                                writeln("  ℹ Run " + colors::dim("hpm refresh") + " or " + colors::dim("hpm install " + package + "@<ver>") + " to see all versions.")
                             end
 
                             if array_len(meta.tags) > 0 is
@@ -159,10 +158,10 @@ pub fn info(package: string) -> error::HpmResult<bool> is
 
                             writeln("")
                             if installed_ver == "" is
-                                writeln("  → Install: " + fmt::bold(fmt::dim("hpm install " + package)))
+                                writeln("  → Install: " + colors::bold(colors::dim("hpm install " + package)))
                             end
                             writeln("")
-                            return error::HpmResult::Ok(true)
+                            return hpm_error::HpmResult::Ok(true)
                         end
                     end
                 end
