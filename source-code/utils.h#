@@ -3,6 +3,7 @@ using: 2027
 get [bit::colors] from [*]
 mod hpm_error
 mod verbose
+mod distro
 
 get [std::fs] from [*]
 get [std::path] from [*]
@@ -463,4 +464,63 @@ pub fn ensure_deb_packages(packages: [string]) -> hpm_error::HpmResult<bool> is
         end
         HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
     end
+end
+
+;; ── Zależności systemowe: apt (HackerOS) albo rpm (LegendaryOS) ───────
+
+pub fn rpm_installed(pkg: string) -> bool is
+    let result: hpm_error::HpmResult<int> = run_command("rpm", ["-q", "--quiet", "--whatprovides", pkg])
+    match result is
+        HpmResult::Ok(code) => return code == 0
+        HpmResult::Err(_)   => return false
+    end
+end
+
+;; Na systemie atomowym rpm-ostree nakłada warstwę, która blokuje `bootc upgrade`.
+pub fn rpm_warning() is
+    if distro::is_atomic() is
+        writeln(colors::yellow("  ⚠ rpm-ostree layers these packages onto the image; `bootc upgrade` will refuse"))
+        writeln(colors::yellow("    to run while they are layered (undo with `sudo rpm-ostree reset`)."))
+    end
+end
+
+pub fn install_rpms(packages: [string]) -> hpm_error::HpmResult<bool> is
+    let atomic: bool = distro::is_atomic()
+    let cmd: string = if atomic then "rpm-ostree" else "dnf"
+    let mut args: [string] = if atomic then ["rpm-ostree", "install", "--idempotent", "--apply-live"] else ["dnf", "install", "-y"]
+    for p in packages is
+        if string_starts_with(p, "-") is return hpm_error::HpmResult::Err(hpm_error::HpmError::InvalidArg("bad package name: " + p)) end
+        args = array_push(args, p)
+    end
+    match run_command("sudo", args) is
+        HpmResult::Ok(code) => is
+            if code != 0 is
+                return hpm_error::HpmResult::Err(hpm_error::HpmError::Io(cmd + " install failed with code " + to_string(code)))
+            end
+            return hpm_error::HpmResult::Ok(true)
+        end
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
+    end
+end
+
+pub fn ensure_system_packages(deb: [string], rpm: [string]) -> hpm_error::HpmResult<bool> is
+    if !distro::is_fedora() is return ensure_deb_packages(deb) end
+    if array_len(rpm) == 0 is
+        if array_len(deb) > 0 is
+            writeln(colors::yellow("⚠ This package lists only .deb dependencies; check them yourself: " + deb.join(", ")))
+        end
+        return hpm_error::HpmResult::Ok(true)
+    end
+    let mut missing: [string] = []
+    for p in rpm is
+        if !rpm_installed(p) is missing = array_push(missing, p) end
+    end
+    if array_len(missing) == 0 is return hpm_error::HpmResult::Ok(true) end
+    writeln(colors::yellow("The following system (.rpm) packages are required: " + missing.join(", ")))
+    rpm_warning()
+    let a: string = string_lower(string_trim(io::read_line("Install them now? [y/N] ")))
+    if a != "y" && a != "yes" && a != "t" && a != "tak" is
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Permission("required system packages declined by user"))
+    end
+    return install_rpms(missing)
 end
