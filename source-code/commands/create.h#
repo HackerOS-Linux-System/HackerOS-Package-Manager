@@ -1,21 +1,20 @@
 using: 2027
 
-mod error
+get [bit::colors] from [*]
+mod hpm_error
 mod utils
-mod colors
 
 get [std::fs] from [*]
-get [std::fmt] from [*]
 get [std::io] from [*]
 get [std::regex] from [*]
 
-pub fn create(name: string) -> error::HpmResult<bool> is
+pub fn create(name: string) -> hpm_error::HpmResult<bool> is
     writeln("\n◆ HPM Package Creation Wizard\n")
 
     let mut pkg_name: string = name
     if pkg_name == "" is pkg_name = prompt("Package name", "") end
-    let validate_r: error::HpmResult<bool> = validate_pkg_name(pkg_name)
-    if error::is_err(validate_r) is return validate_r end
+    let validate_r: hpm_error::HpmResult<bool> = validate_pkg_name(pkg_name)
+    if hpm_error::is_err(validate_r) is return validate_r end
 
     let version: string = prompt("Version", "1.0.0")
     let authors: string = prompt("Author(s)", "")
@@ -58,7 +57,7 @@ pub fn create(name: string) -> error::HpmResult<bool> is
     if fs::exists(pkg_name) is
         if !prompt_bool("Directory '" + pkg_name + "' already exists. Continue?", false) is
             writeln("→ Aborted.")
-            return error::HpmResult::Ok(true)
+            return hpm_error::HpmResult::Ok(true)
         end
     end
 
@@ -111,7 +110,7 @@ pub fn create(name: string) -> error::HpmResult<bool> is
     utils::mkdir_all(gh_dir)
     fs::write(gh_dir + "/hpm-validate.yml", generate_ci_workflow())
 
-    writeln("\n" + fmt::red("✔") + " Package '" + pkg_name + "' created!\n")
+    writeln("\n" + colors::red("✔") + " Package '" + pkg_name + "' created!\n")
     if array_len(tags) > 0 is
         let mut labeled: [string] = []
         let mut li: int = 0
@@ -121,7 +120,7 @@ pub fn create(name: string) -> error::HpmResult<bool> is
         end
         writeln("  ◆ Tags: " + colors::white(labeled.join(", ")))
     end
-    writeln(fmt::bold("Next steps:"))
+    writeln(colors::bold("Next steps:"))
     writeln("  1. cd " + colors::white(pkg_name))
     if has_binary && build_type == "Already in contents/ (prebuilt)" is
         writeln("  2. Replace " + colors::white("contents/bin/" + bin_name) + " with your actual binary")
@@ -131,7 +130,7 @@ pub fn create(name: string) -> error::HpmResult<bool> is
     writeln("  n. git tag v1.0.0 && git push origin main --tags")
     writeln("  n. Submit PR to add package to HPM index\n")
 
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
 fn generate_info_hk(name: string, version: string, authors: string, license: string, summary: string,
@@ -226,27 +225,27 @@ end
 
 fn prompt(label: string, default_val: string) -> string is
     let default_str: string = if default_val != "" then " [" + default_val + "]" else ""
-    let input: string = string_trim(io::read_line("  ? " + fmt::bold(label) + fmt::dim(default_str) + ": "))
+    let input: string = string_trim(io::read_line("  ? " + colors::bold(label) + colors::dim(default_str) + ": "))
     if input == "" is return default_val end
     return input
 end
 
 fn prompt_bool(label: string, default_val: bool) -> bool is
     let hint: string = if default_val then "[Y/n]" else "[y/N]"
-    let input: string = string_lower(string_trim(io::read_line("  ? " + fmt::bold(label) + " " + fmt::dim(hint) + ": ")))
+    let input: string = string_lower(string_trim(io::read_line("  ? " + colors::bold(label) + " " + colors::dim(hint) + ": ")))
     if input == "y" || input == "yes" is return true end
     if input == "n" || input == "no" is return false end
     return default_val
 end
 
 fn prompt_choice(label: string, choices: [string], default_idx: int) -> string is
-    writeln("  ? " + fmt::bold(label) + ":")
+    writeln("  ? " + colors::bold(label) + ":")
     let mut i: int = 0
     while i < array_len(choices) is
         if i == default_idx is
-            writeln("    " + colors::white("[" + to_string(i) + "]") + " " + choices[i] + " " + fmt::dim("(default)"))
+            writeln("    " + colors::white("[" + to_string(i) + "]") + " " + choices[i] + " " + colors::dim("(default)"))
         else is
-            writeln("    " + fmt::dim("[" + to_string(i) + "]") + " " + choices[i])
+            writeln("    " + colors::dim("[" + to_string(i) + "]") + " " + choices[i])
         end
         i += 1
     end
@@ -258,21 +257,21 @@ fn prompt_choice(label: string, choices: [string], default_idx: int) -> string i
     return choices[idx]
 end
 
-fn validate_pkg_name(name: string) -> error::HpmResult<bool> is
+fn validate_pkg_name(name: string) -> hpm_error::HpmResult<bool> is
     if name == "" is
-        return error::HpmResult::Err(error::HpmError::InvalidArg("Package name cannot be empty"))
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::InvalidArg("Package name cannot be empty"))
     end
     let mut i: int = 0
     while i < string_len(name) is
         let c: string = string_at(name, i)
         if !regex::is_match(c, "[a-zA-Z0-9_-]") is
-            return error::HpmResult::Err(error::HpmError::InvalidArg(
+            return hpm_error::HpmResult::Err(hpm_error::HpmError::InvalidArg(
                 "Package name '" + name + "' contains invalid characters.\nOnly letters, digits, hyphens and underscores are allowed."))
         end
         i += 1
     end
     if string_starts_with(name, "-") || string_starts_with(name, "_") is
-        return error::HpmResult::Err(error::HpmError::InvalidArg("Package name must start with a letter or digit"))
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::InvalidArg("Package name must start with a letter or digit"))
     end
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
