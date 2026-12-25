@@ -1,8 +1,8 @@
 using: 2027
 
+get [bit::colors] from [*]
 mod recipe
-mod colors
-mod error
+mod hpm_error
 mod state
 mod utils
 mod manifest
@@ -11,27 +11,26 @@ mod squash
 mod paths
 
 get [std::fs] from [*]
-get [std::fmt] from [*]
 get [std::io] from [*]
 get [std::env] from [*]
 get [std::time] from [*]
 
-pub fn remove(spec: string) -> error::HpmResult<bool> is
-    let lock_r: error::HpmResult<int> = utils::acquire_lock()
+pub fn remove(spec: string) -> hpm_error::HpmResult<bool> is
+    let lock_r: hpm_error::HpmResult<int> = utils::acquire_lock()
     match lock_r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(lock_fd) => is
-            let result: error::HpmResult<bool> = remove_inner(spec)
+            let result: hpm_error::HpmResult<bool> = remove_inner(spec)
             utils::release_lock(lock_fd)
             return result
         end
     end
 end
 
-fn remove_inner(spec: string) -> error::HpmResult<bool> is
-    let s_r: error::HpmResult<state::State> = state::state_load()
+fn remove_inner(spec: string) -> hpm_error::HpmResult<bool> is
+    let s_r: hpm_error::HpmResult<state::State> = state::state_load()
     match s_r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(initial_state) => is
             let mut s: state::State = initial_state
 
@@ -40,7 +39,7 @@ fn remove_inner(spec: string) -> error::HpmResult<bool> is
             let version: string = if at >= 0 then string_slice(spec, at + 1, string_len(spec)) else ""
 
             if !state::has_package(s.packages, pkg_name) is
-                return error::HpmResult::Err(error::HpmError::PackageNotFound(pkg_name))
+                return hpm_error::HpmResult::Err(hpm_error::HpmError::PackageNotFound(pkg_name))
             end
 
             let rdeps: [string] = state::reverse_deps(s, pkg_name)
@@ -57,7 +56,7 @@ fn remove_inner(spec: string) -> error::HpmResult<bool> is
                     let answer: string = io::read_line("Remove anyway? [y/N] ")
                     if string_lower(string_trim(answer)) != "y" is
                         writeln("→ Aborted.")
-                        return error::HpmResult::Ok(true)
+                        return hpm_error::HpmResult::Ok(true)
                     end
                 end
             end
@@ -65,46 +64,46 @@ fn remove_inner(spec: string) -> error::HpmResult<bool> is
             s = state::push_snapshot(s, "pre-remove " + spec)
 
             if version != "" is
-                let rr: error::HpmResult<state::State> = remove_version(pkg_name, version, s)
+                let rr: hpm_error::HpmResult<state::State> = remove_version(pkg_name, version, s)
                 match rr is
-                    HpmResult::Err(e) => return error::HpmResult::Err(e)
+                    HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
                     HpmResult::Ok(new_s) => is
                         s = new_s
-                        writeln(fmt::red("✔") + " " + colors::white(pkg_name) + "@" + colors::white(version) + " removed")
+                        writeln(colors::red("✔") + " " + colors::white(pkg_name) + "@" + colors::white(version) + " removed")
                     end
                 end
             else is
                 let versions: [state::VersionInfo] = state::versions_of(s.packages, pkg_name)
                 let mut i: int = 0
                 while i < array_len(versions) is
-                    let rr: error::HpmResult<state::State> = remove_version(pkg_name, versions[i].version, s)
+                    let rr: hpm_error::HpmResult<state::State> = remove_version(pkg_name, versions[i].version, s)
                     match rr is
-                        HpmResult::Err(e) => return error::HpmResult::Err(e)
+                        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
                         HpmResult::Ok(new_s) => s = new_s
                     end
                     i += 1
                 end
-                writeln(fmt::red("✔") + " " + colors::white(pkg_name) + " removed")
+                writeln(colors::red("✔") + " " + colors::white(pkg_name) + " removed")
             end
 
-            let save_r: error::HpmResult<bool> = state::state_save(s)
-            if error::is_err(save_r) is return save_r end
-            return error::HpmResult::Ok(true)
+            let save_r: hpm_error::HpmResult<bool> = state::state_save(s)
+            if hpm_error::is_err(save_r) is return save_r end
+            return hpm_error::HpmResult::Ok(true)
         end
     end
 end
 
 ;; Zwraca ZAKTUALIZOWANY stan (styl funkcyjny, spójny z resztą portu —
 ;; patrz `state.h#`) zamiast mutować `&mut State` jak w Rust.
-pub fn remove_version(pkg_name: string, version: string, s: state::State) -> error::HpmResult<state::State> is
+pub fn remove_version(pkg_name: string, version: string, s: state::State) -> hpm_error::HpmResult<state::State> is
     let pkg_path: string = paths::store_path() + pkg_name + "/" + version
     if !fs::exists(pkg_path) is
-        return error::HpmResult::Err(error::HpmError::Io("Path " + pkg_path + " does not exist"))
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Io("Path " + pkg_path + " does not exist"))
     end
-    let mount_r: error::HpmResult<bool> = squash::ensure_mounted(pkg_path)
-    if error::is_err(mount_r) is
+    let mount_r: hpm_error::HpmResult<bool> = squash::ensure_mounted(pkg_path)
+    if hpm_error::is_err(mount_r) is
         match mount_r is
-            HpmResult::Err(e) => return error::HpmResult::Err(e)
+            HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
             HpmResult::Ok(_)  => is end
         end
     end
@@ -114,7 +113,7 @@ pub fn remove_version(pkg_name: string, version: string, s: state::State) -> err
 
     let mut staged_post_remove: string = ""
 
-    let mr: error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(pkg_path)
+    let mr: hpm_error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(pkg_path)
     match mr is
         HpmResult::Ok(m) => is
             let ctx: hooks::HookContext = hooks::HookContext {
@@ -122,10 +121,10 @@ pub fn remove_version(pkg_name: string, version: string, s: state::State) -> err
             }
 
             if hooks::hook_exists(pkg_path, hooks::HookKind::PreRemove) is
-                let hr: error::HpmResult<bool> = hooks::run_hook(pkg_path, hooks::HookKind::PreRemove, ctx, m)
-                if error::is_err(hr) is
+                let hr: hpm_error::HpmResult<bool> = hooks::run_hook(pkg_path, hooks::HookKind::PreRemove, ctx, m)
+                if hpm_error::is_err(hr) is
                     match hr is
-                        HpmResult::Err(e) => return error::HpmResult::Err(e)
+                        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
                         HpmResult::Ok(_)  => is end
                     end
                 end
@@ -207,7 +206,7 @@ pub fn remove_version(pkg_name: string, version: string, s: state::State) -> err
         end
     end
 
-    return error::HpmResult::Ok(new_s)
+    return hpm_error::HpmResult::Ok(new_s)
 end
 
 fn remove_desktop_integration(pkg_name: string) is
