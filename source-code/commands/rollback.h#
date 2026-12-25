@@ -1,7 +1,7 @@
 using: 2027
 
-mod colors
-mod error
+get [bit::colors] from [*]
+mod hpm_error
 mod state
 mod utils
 mod manifest
@@ -11,45 +11,44 @@ mod installer
 mod remove
 
 get [std::fs] from [*]
-get [std::fmt] from [*]
 get [std::io] from [*]
 get [std::time] from [*]
 
-pub fn rollback(package: string) -> error::HpmResult<bool> is
-    let lock_r: error::HpmResult<int> = utils::acquire_lock()
+pub fn rollback(package: string) -> hpm_error::HpmResult<bool> is
+    let lock_r: hpm_error::HpmResult<int> = utils::acquire_lock()
     match lock_r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(lock_fd) => is
-            let result: error::HpmResult<bool> = rollback_dispatch(package)
+            let result: hpm_error::HpmResult<bool> = rollback_dispatch(package)
             utils::release_lock(lock_fd)
             return result
         end
     end
 end
 
-fn rollback_dispatch(package: string) -> error::HpmResult<bool> is
-    let s_r: error::HpmResult<state::State> = state::state_load()
+fn rollback_dispatch(package: string) -> hpm_error::HpmResult<bool> is
+    let s_r: hpm_error::HpmResult<state::State> = state::state_load()
     match s_r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(s) => is
-            let mut result: error::HpmResult<bool> = error::HpmResult::Ok(true)
+            let mut result: hpm_error::HpmResult<bool> = hpm_error::HpmResult::Ok(true)
             let mut final_state: state::State = s
             if package != "" is
-                let r: error::HpmResult<state::State> = rollback_single_package(package, s)
+                let r: hpm_error::HpmResult<state::State> = rollback_single_package(package, s)
                 match r is
-                    HpmResult::Ok(new_s) => is final_state = new_s result = error::HpmResult::Ok(true) end
-                    HpmResult::Err(e)    => result = error::HpmResult::Err(e)
+                    HpmResult::Ok(new_s) => is final_state = new_s result = hpm_error::HpmResult::Ok(true) end
+                    HpmResult::Err(e)    => result = hpm_error::HpmResult::Err(e)
                 end
             else is
-                let r: error::HpmResult<state::State> = rollback_full_state(s)
+                let r: hpm_error::HpmResult<state::State> = rollback_full_state(s)
                 match r is
-                    HpmResult::Ok(new_s) => is final_state = new_s result = error::HpmResult::Ok(true) end
-                    HpmResult::Err(e)    => result = error::HpmResult::Err(e)
+                    HpmResult::Ok(new_s) => is final_state = new_s result = hpm_error::HpmResult::Ok(true) end
+                    HpmResult::Err(e)    => result = hpm_error::HpmResult::Err(e)
                 end
             end
-            if error::is_ok(result) is
-                let save_r: error::HpmResult<bool> = state::state_save(final_state)
-                if error::is_err(save_r) is return save_r end
+            if hpm_error::is_ok(result) is
+                let save_r: hpm_error::HpmResult<bool> = state::state_save(final_state)
+                if hpm_error::is_err(save_r) is return save_r end
             end
             return result
         end
@@ -58,7 +57,7 @@ end
 
 fn collect_bin_names_from_dir(dir: string) -> [string] is
     if !fs::exists(dir) is return [] end
-    let mr: error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(dir)
+    let mr: hpm_error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(dir)
     match mr is
         HpmResult::Ok(m) => return m.bins
         HpmResult::Err(_) => return []
@@ -96,10 +95,10 @@ fn remove_all_wrappers_for_package(pkg_name: string) is
     end
 end
 
-fn rollback_single_package(pkg_name: string, s: state::State) -> error::HpmResult<state::State> is
+fn rollback_single_package(pkg_name: string, s: state::State) -> hpm_error::HpmResult<state::State> is
     let prev_ver: string = state::get_previous_version(s, pkg_name, paths::store_path())
     if prev_ver == "" is
-        return error::HpmResult::Err(error::HpmError::Manifest(
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Manifest(
             "No previous version found for '" + pkg_name + "'.\n" +
             "Only one version is installed — nothing to roll back to."))
     end
@@ -111,9 +110,9 @@ fn rollback_single_package(pkg_name: string, s: state::State) -> error::HpmResul
     let prev_dir: string = pkg_dir + "/" + prev_ver
 
     if !fs::exists(prev_dir) is
-        return error::HpmResult::Err(error::HpmError::Manifest(
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Manifest(
             "Version " + pkg_name + "@" + prev_ver + " files not found in store.\n" +
-            "Run " + fmt::dim("hpm doctor") + " to diagnose."))
+            "Run " + colors::dim("hpm doctor") + " to diagnose."))
     end
 
     let current_dir: string = pkg_dir + "/" + current_ver
@@ -129,10 +128,10 @@ fn rollback_single_package(pkg_name: string, s: state::State) -> error::HpmResul
     end
     remove_all_wrappers_for_package(pkg_name)
 
-    let set_r: error::HpmResult<bool> = utils::set_current_version(pkg_dir, prev_ver)
-    if error::is_err(set_r) is
+    let set_r: hpm_error::HpmResult<bool> = utils::set_current_version(pkg_dir, prev_ver)
+    if hpm_error::is_err(set_r) is
         match set_r is
-            HpmResult::Err(e) => return error::HpmResult::Err(e)
+            HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
             HpmResult::Ok(_)  => is end
         end
     end
@@ -140,7 +139,7 @@ fn rollback_single_package(pkg_name: string, s: state::State) -> error::HpmResul
     squash::ensure_mounted(prev_dir)
     let hpm_exe: string = installer::which_hpm_for_wrappers()
 
-    let mr: error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(prev_dir)
+    let mr: hpm_error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(prev_dir)
     match mr is
         HpmResult::Ok(m) => is
             let mut b: int = 0
@@ -159,7 +158,7 @@ fn rollback_single_package(pkg_name: string, s: state::State) -> error::HpmResul
                     let content: string = "#!/bin/sh\nexec " + hpm_exe + " run " + pkg_name + " " + bin_rel + " \"$@\"\n"
                     fs::write(wrapper_path, content)
                     utils::make_executable(wrapper_path)
-                    writeln("  ✔ Wrapper: " + paths::bin_dir() + "/" + colors::white(bin_name) + " → " + pkg_name + "@" + prev_ver + "/" + fmt::dim(bin_rel))
+                    writeln("  ✔ Wrapper: " + paths::bin_dir() + "/" + colors::white(bin_name) + " → " + pkg_name + "@" + prev_ver + "/" + colors::dim(bin_rel))
                 else is
                     writeln("  ⚠ Binary '" + bin_name + "' not found in " + pkg_name + "@" + prev_ver)
                 end
@@ -173,24 +172,24 @@ fn rollback_single_package(pkg_name: string, s: state::State) -> error::HpmResul
         HpmResult::Err(_) => is end
     end
 
-    writeln(fmt::red("✔") + " " + colors::white(pkg_name) + "@" + colors::white(prev_ver) + " is now the current version")
-    return error::HpmResult::Ok(s)
+    writeln(colors::red("✔") + " " + colors::white(pkg_name) + "@" + colors::white(prev_ver) + " is now the current version")
+    return hpm_error::HpmResult::Ok(s)
 end
 
-fn rollback_full_state(s: state::State) -> error::HpmResult<state::State> is
+fn rollback_full_state(s: state::State) -> hpm_error::HpmResult<state::State> is
     let history: [state::RollbackEntry] = state::list_history(s)
 
     if array_len(history) == 0 is
         writeln("→ No rollback history available.")
         writeln("  History is recorded automatically before install/update/remove operations.")
-        return error::HpmResult::Ok(s)
+        return hpm_error::HpmResult::Ok(s)
     end
 
     writeln("→ Rollback history (most recent last):\n")
     let mut i: int = 0
     while i < array_len(history) is
         let dt: string = time::format(history[i].timestamp, "%Y-%m-%d %H:%M")
-        writeln("  [" + colors::white(to_string(i)) + "]  " + fmt::dim(dt) + "  " + history[i].description)
+        writeln("  [" + colors::white(to_string(i)) + "]  " + colors::dim(dt) + "  " + history[i].description)
         i += 1
     end
 
@@ -198,16 +197,16 @@ fn rollback_full_state(s: state::State) -> error::HpmResult<state::State> is
     let input: string = string_trim(io::read_line("Enter snapshot index to restore (or 'q' to quit): "))
     if string_lower(input) == "q" || input == "" is
         writeln("→ Aborted.")
-        return error::HpmResult::Ok(s)
+        return hpm_error::HpmResult::Ok(s)
     end
 
     let index_opt: int? = parse_int(input)
     if index_opt == nil is
-        return error::HpmResult::Err(error::HpmError::InvalidArg("Invalid index: " + input))
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::InvalidArg("Invalid index: " + input))
     end
     let index: int = index_opt
     if index < 0 || index >= array_len(history) is
-        return error::HpmResult::Err(error::HpmError::InvalidArg("Index " + to_string(index) + " out of range (0.." + to_string(array_len(history) - 1) + ")"))
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::InvalidArg("Index " + to_string(index) + " out of range (0.." + to_string(array_len(history) - 1) + ")"))
     end
 
     let snapshot_desc: string = history[index].description
@@ -237,8 +236,8 @@ fn rollback_full_state(s: state::State) -> error::HpmResult<state::State> is
     end
 
     if array_len(to_install) == 0 && array_len(to_remove) == 0 is
-        writeln(fmt::red("✔") + " Current state matches the selected snapshot. Nothing to do.")
-        return error::HpmResult::Ok(s)
+        writeln(colors::red("✔") + " Current state matches the selected snapshot. Nothing to do.")
+        return hpm_error::HpmResult::Ok(s)
     end
 
     if array_len(to_install) > 0 is
@@ -262,7 +261,7 @@ fn rollback_full_state(s: state::State) -> error::HpmResult<state::State> is
     let confirm: string = io::read_line("Proceed? [y/N] ")
     if string_lower(string_trim(confirm)) != "y" is
         writeln("→ Aborted.")
-        return error::HpmResult::Ok(s)
+        return hpm_error::HpmResult::Ok(s)
     end
 
     let mut new_s: state::State = s
@@ -271,10 +270,10 @@ fn rollback_full_state(s: state::State) -> error::HpmResult<state::State> is
         let r: state::VersionInfo = to_remove[ri2]
         let pkg_path: string = paths::store_path() + r.name + "/" + r.version
         if fs::exists(pkg_path) is
-            let rr: error::HpmResult<state::State> = remove::remove_version(r.name, r.version, new_s)
+            let rr: hpm_error::HpmResult<state::State> = remove::remove_version(r.name, r.version, new_s)
             match rr is
                 HpmResult::Ok(s2) => is new_s = s2 writeln("  ✔ Removed " + colors::white(r.name) + "@" + r.version) end
-                HpmResult::Err(e) => return error::HpmResult::Err(e)
+                HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
             end
         end
         ri2 += 1
@@ -290,12 +289,12 @@ fn rollback_full_state(s: state::State) -> error::HpmResult<state::State> is
             writeln("  ✔ Restored " + colors::white(t.name) + "@" + t.version + " (files in store)")
         else is
             writeln("  ⚠ " + colors::white(t.name) + "@" + t.version + " not in store — reinstall manually: " +
-                fmt::dim("hpm install " + t.name + "@" + t.version))
+                colors::dim("hpm install " + t.name + "@" + t.version))
         end
         ii2 += 1
     end
 
     new_s = state::restore_snapshot(new_s, index)
-    writeln("\n" + fmt::red("✔") + " Rollback complete.")
-    return error::HpmResult::Ok(new_s)
+    writeln("\n" + colors::red("✔") + " Rollback complete.")
+    return hpm_error::HpmResult::Ok(new_s)
 end
