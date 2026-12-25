@@ -3,15 +3,22 @@ using: 2027
 get [bit::colors] from [*]
 mod hpm_error
 mod repo
+mod distro
+
+get [std::fs] from [*]
 
 
-fn hpm_version() -> string is return "1.1.0" end
+fn hpm_version() -> string is return "1.2.0" end
 fn hpm_owner() -> string is return "HackerOS-Linux-System" end
 fn hpm_repo() -> string is return "HackerOS-Package-Manager" end
 
 pub fn upgrade() -> hpm_error::HpmResult<bool> is
     writeln("→ Checking for hpm updates...")
     writeln("  Current version: " + colors::white(hpm_version()))
+    if distro::os_id() == "legendaryos" && distro::is_atomic() && fs::exists("/usr/bin/hpm") is
+        writeln("  hpm is part of the LegendaryOS image and is updated with it: " + colors::white("sudo bootc upgrade"))
+        return hpm_error::HpmResult::Ok(true)
+    end
 
     let rel_r: hpm_error::HpmResult<repo::GithubRelease> = repo::fetch_github_release(hpm_owner(), hpm_repo(), "")
     match rel_r is
