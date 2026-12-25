@@ -1,6 +1,7 @@
 using: 2027
 
-mod error
+get [bit::colors] from [*]
+mod hpm_error
 mod verbose
 
 get [std::fs] from [*]
@@ -8,7 +9,6 @@ get [std::path] from [*]
 get [std::crypto] from [*]
 get [std::sort] from [*]
 get [std::env] from [*]
-get [std::fmt] from [*]
 get [std::io] from [*]
 
 ;; SHA-256 strumieniowo (64 KiB naraz). `crypto::sha256_bytes` trzymał cały plik
@@ -63,7 +63,7 @@ end
 ;; `<store>/<pkg>/current.hpm-marker` to zwykły plik tekstowy z samą
 ;; nazwą wersji, którego hpm używa do odczytu (bo H# nie ma `readlink()`
 ;; w bezpiecznej formie — zob. komentarz w `state.h#::get_current_version`).
-pub fn set_current_version(store_pkg_dir: string, version: string) -> error::HpmResult<bool> is
+pub fn set_current_version(store_pkg_dir: string, version: string) -> hpm_error::HpmResult<bool> is
     let link: string = path::join(store_pkg_dir, "current")
     let marker: string = path::join(store_pkg_dir, "current.hpm-marker")
     let target: string = path::join(store_pkg_dir, version)
@@ -73,31 +73,31 @@ pub fn set_current_version(store_pkg_dir: string, version: string) -> error::Hpm
     end
     let rc: i32 = symlink(target, link)
     if rc != 0 is
-        return error::HpmResult::Err(error::HpmError::Io("cannot create symlink " + link + " -> " + target))
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Io("cannot create symlink " + link + " -> " + target))
     end
     fs::write(marker, version)
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
 ;; ── Blokada procesu — odpowiednik `acquire_lock`/`release_lock` (fs2) ──
 
-pub fn acquire_lock() -> error::HpmResult<int> is
+pub fn acquire_lock() -> hpm_error::HpmResult<int> is
     let lock_dir: string = path::parent(lock_path())
     if !fs::exists(lock_dir) is
         fs::mkdir(lock_dir)
     end
     let fd: i32 = open(lock_path(), o_creat() | o_rdwr(), mode_644())
     if fd < 0 is
-        return error::HpmResult::Err(error::HpmError::Io("cannot open lock file " + lock_path()))
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Io("cannot open lock file " + lock_path()))
     end
     let rc: i32 = flock(fd, lock_ex() | lock_nb())
     if rc != 0 is
         close(fd)
-        return error::HpmResult::Err(error::HpmError::Permission(
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Permission(
             "Another hpm process is already running (lock held on " + lock_path() + ")"))
     end
     verbose::vlog("acquired lock, fd=" + to_string(fd))
-    return error::HpmResult::Ok(fd)
+    return hpm_error::HpmResult::Ok(fd)
 end
 
 pub fn release_lock(fd: int) is
@@ -108,13 +108,13 @@ end
 
 ;; ── Hashowanie ──────────────────────────────────────────────────────────
 
-pub fn compute_file_hash(path: string) -> error::HpmResult<string> is
+pub fn compute_file_hash(path: string) -> hpm_error::HpmResult<string> is
     if !fs::exists(path) is
-        return error::HpmResult::Err(error::HpmError::Io("file not found: " + path))
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Io("file not found: " + path))
     end
     let sum: string = file_sha256(path)
-    if sum == "" is return error::HpmResult::Err(error::HpmError::Io("cannot read: " + path)) end
-    return error::HpmResult::Ok(sum)
+    if sum == "" is return hpm_error::HpmResult::Err(hpm_error::HpmError::Io("cannot read: " + path)) end
+    return hpm_error::HpmResult::Ok(sum)
 end
 
 ;; Odpowiednik `compute_dir_hash`: hashuje w kolejności posortowanej
@@ -131,9 +131,9 @@ fn relative_to(base: string, full: string) -> string is
     return full
 end
 
-pub fn compute_dir_hash(dir: string) -> error::HpmResult<string> is
+pub fn compute_dir_hash(dir: string) -> hpm_error::HpmResult<string> is
     if !fs::exists(dir) is
-        return error::HpmResult::Err(error::HpmError::Io("directory not found: " + dir))
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Io("directory not found: " + dir))
     end
     let mut files: [string] = fs::walk(dir)
 ;; `sort::sort_strings` sortuje tablicę W MIEJSCU i nic nie zwraca (std v0.9).
@@ -150,14 +150,14 @@ pub fn compute_dir_hash(dir: string) -> error::HpmResult<string> is
         end
         i += 1
     end
-    return error::HpmResult::Ok(crypto::sha256(combined))
+    return hpm_error::HpmResult::Ok(crypto::sha256(combined))
 end
 
 ;; ── Kopiowanie katalogów ─────────────────────────────────────────────
 
-pub fn copy_dir_all(src: string, dst: string) -> error::HpmResult<bool> is
+pub fn copy_dir_all(src: string, dst: string) -> hpm_error::HpmResult<bool> is
     if !fs::exists(src) is
-        return error::HpmResult::Err(error::HpmError::Io("source directory not found: " + src))
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Io("source directory not found: " + src))
     end
     mkdir_all(dst)
 
@@ -168,14 +168,14 @@ pub fn copy_dir_all(src: string, dst: string) -> error::HpmResult<bool> is
         let src_path: string = path::join(src, name)
         let dst_path: string = path::join(dst, name)
         if fs::is_dir(src_path) is
-            let sub: error::HpmResult<bool> = copy_dir_all(src_path, dst_path)
-            if error::is_err(sub) is return sub end
+            let sub: hpm_error::HpmResult<bool> = copy_dir_all(src_path, dst_path)
+            if hpm_error::is_err(sub) is return sub end
         else is
             fs::copy(src_path, dst_path)
         end
         i += 1
     end
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
 ;; `fs::mkdir` nie tworzy katalogów pośrednich (brak `mkdir -p` w std) —
@@ -193,12 +193,12 @@ end
 
 ;; ── Uprawnienia ──────────────────────────────────────────────────────
 
-pub fn make_executable(path: string) -> error::HpmResult<bool> is
+pub fn make_executable(path: string) -> hpm_error::HpmResult<bool> is
     let rc: i32 = chmod(path, mode_755())
     if rc != 0 is
-        return error::HpmResult::Err(error::HpmError::Permission("chmod +x failed for " + path))
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Permission("chmod +x failed for " + path))
     end
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
 ;; ── Uruchamianie poleceń ──────────────────────────────────────────────
@@ -210,12 +210,12 @@ end
 ;; dekoduje samodzielnie na większości platform — pattern identyczny do
 ;; `bytes-main/src/cli.h#`'s `extern dynamic [c] fn system`, tu jako
 ;; `extern static [c]` zgodnie z życzeniem).
-pub fn run_command(cmd: string, args: [string]) -> error::HpmResult<int> is
+pub fn run_command(cmd: string, args: [string]) -> hpm_error::HpmResult<int> is
     let full: string = build_shell_command(cmd, args)
     verbose::vlog("spawning: " + full)
     let rc: i32 = system(full)
     let code: int = rc / 256 ;; system() koduje kod wyjścia w starszym bajcie na Linuksie
-    return error::HpmResult::Ok(code)
+    return hpm_error::HpmResult::Ok(code)
 end
 
 fn shell_quote(s: string) -> string is
@@ -234,16 +234,16 @@ end
 
 ;; ── Pobieranie plików ─────────────────────────────────────────────────
 
-pub fn download_file(url: string, dest: string) -> error::HpmResult<bool> is
+pub fn download_file(url: string, dest: string) -> hpm_error::HpmResult<bool> is
     verbose::vlog("downloading " + url + " -> " + dest)
-    let result: error::HpmResult<int> = run_command("curl", ["-fsSL", "-o", dest, url])
+    let result: hpm_error::HpmResult<int> = run_command("curl", ["-fsSL", "-o", dest, url])
     match result is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(code) => is
             if code != 0 is
-                return error::HpmResult::Err(error::HpmError::Network("curl exited with code " + to_string(code) + " for " + url))
+                return hpm_error::HpmResult::Err(hpm_error::HpmError::Network("curl exited with code " + to_string(code) + " for " + url))
             end
-            return error::HpmResult::Ok(true)
+            return hpm_error::HpmResult::Ok(true)
         end
     end
 end
@@ -420,15 +420,15 @@ pub fn command_exists(name: string) -> bool is
 end
 
 fn deb_package_installed(pkg: string) -> bool is
-    let result: error::HpmResult<int> = run_command("dpkg", ["-s", pkg])
+    let result: hpm_error::HpmResult<int> = run_command("dpkg", ["-s", pkg])
     match result is
         HpmResult::Ok(code) => return code == 0
         HpmResult::Err(_)   => return false
     end
 end
 
-pub fn ensure_deb_packages(packages: [string]) -> error::HpmResult<bool> is
-    if array_len(packages) == 0 is return error::HpmResult::Ok(true) end
+pub fn ensure_deb_packages(packages: [string]) -> hpm_error::HpmResult<bool> is
+    if array_len(packages) == 0 is return hpm_error::HpmResult::Ok(true) end
 
     let mut missing: [string] = []
     let mut i: int = 0
@@ -439,13 +439,13 @@ pub fn ensure_deb_packages(packages: [string]) -> error::HpmResult<bool> is
         i += 1
     end
 
-    if array_len(missing) == 0 is return error::HpmResult::Ok(true) end
+    if array_len(missing) == 0 is return hpm_error::HpmResult::Ok(true) end
 
-    writeln(fmt::yellow("The following system (.deb) packages are required: " + missing.join(", ")))
+    writeln(colors::yellow("The following system (.deb) packages are required: " + missing.join(", ")))
     let answer: string = io::read_line("Install them now with apt-get? [Y/n] ")
     let a: string = string_lower(string_trim(answer))
     if a == "n" || a == "no" is
-        return error::HpmResult::Err(error::HpmError::Permission("required system packages declined by user"))
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Permission("required system packages declined by user"))
     end
 
     let mut apt_args: [string] = ["install", "-y"]
@@ -457,10 +457,10 @@ pub fn ensure_deb_packages(packages: [string]) -> error::HpmResult<bool> is
     match run_command("sudo", array_concat(["apt-get"], apt_args)) is
         HpmResult::Ok(code) => is
             if code != 0 is
-                return error::HpmResult::Err(error::HpmError::Io("apt-get install failed with code " + to_string(code)))
+                return hpm_error::HpmResult::Err(hpm_error::HpmError::Io("apt-get install failed with code " + to_string(code)))
             end
-            return error::HpmResult::Ok(true)
+            return hpm_error::HpmResult::Ok(true)
         end
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
     end
 end
