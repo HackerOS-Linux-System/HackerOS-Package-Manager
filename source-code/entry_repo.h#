@@ -1,0 +1,88 @@
+using: 2027
+
+;; Repozytoria wpisów jednoplikowych, na bibliotece `git` (bit -> git).
+;;
+;; hpm sam je tworzy i sam czyta, więc nie potrzeba tu programu `git`.
+;; UWAGA: biblioteka używa własnego formatu obiektów i nie ma sieci, dlatego
+;; prawdziwe repozytoria pakietów (clone/fetch/archive) obsługuje nadal `git`.
+
+get [bit::git as git] from [*]
+
+get [std::fs] from [*]
+
+fn marker(dir: string) -> string is return dir + "/.git/hpm-entry" end
+
+pub fn is_entry(dir: string) -> bool is
+    return fs::exists(marker(dir))
+end
+
+;; Zapisuje `content` jako info.hk w świeżym repo z jednym commitem.
+pub fn store(dir: string, source_url: string, content: string) -> bool is
+    if fs::exists(dir) is fs::rmdir_all(dir) end
+    let mut ok: bool = false
+    match repository::init(dir, false) is
+        GitResult::Err(_) => is end
+        GitResult::Ok(repo) => is
+            fs::write(dir + "/info.hk", content)
+            let who: signature::Signature = signature::Signature::now("hpm", "hpm@localhost")
+            match porcelain::commit_all(repo, "entry", who) is
+                GitResult::Ok(_) => ok = true
+                GitResult::Err(_) => is end
+            end
+        end
+    end
+    if ok is fs::write(marker(dir), source_url) end
+    return ok
+end
+
+;; Identyfikator commita HEAD; "" gdy repo jest uszkodzone.
+pub fn head_commit(dir: string) -> string is
+    let mut out: string = ""
+    match refs::head_oid(dir + "/.git") is
+        GitResult::Ok(id) => out = id.hex()
+        GitResult::Err(_) => is end
+    end
+    return out
+end
+
+;; info.hk z commita HEAD (nie z pliku roboczego); "" gdy się nie da.
+pub fn read_info(dir: string) -> string is
+    let git_dir: string = dir + "/.git"
+    let mut out: string = ""
+    match refs::head_oid(git_dir) is
+        GitResult::Err(_) => is end
+        GitResult::Ok(head) => is
+            match commit::lookup(git_dir, head) is
+                GitResult::Err(_) => is end
+                GitResult::Ok(c) => is
+                    match tree::lookup(git_dir, c.tree_id()) is
+                        GitResult::Err(_) => is end
+                        GitResult::Ok(t) => is
+                            for e in t.entries() is
+                                if e.name() == "info.hk" is
+                                    match blob::lookup(git_dir, e.id()) is
+                                        GitResult::Ok(b) => out = b.content()
+                                        GitResult::Err(_) => is end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return out
+end
+
+;; Odpowiedzi na te podzapytania `git`, których hpm używa wobec repo wpisu.
+;; Wpis ma jedną wersję i żadnych tagów.
+pub fn query(dir: string, args: [string]) -> string is
+    if array_len(args) == 0 is return "" end
+    let head: string = head_commit(dir)
+    if head == "" is return "" end
+    let last: string = args[array_len(args) - 1]
+    if args[0] == "show" && (last == "HEAD:info.hk" || last == head + ":info.hk") is return read_info(dir) end
+    if args[0] == "rev-parse" && (last == "HEAD" || last == "HEAD^0" || last == head || last == head + "^0") is return head end
+    return ""
+end
