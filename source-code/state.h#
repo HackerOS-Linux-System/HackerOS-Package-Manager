@@ -1,6 +1,6 @@
 using: 2027
 
-mod error
+mod hpm_error
 mod db
 mod utils
 
@@ -108,7 +108,7 @@ pub fn wn_remove_pkg(wn: WrapperNames, pkg_name: string) -> WrapperNames is
 end
 
 pub fn wrapper_names_load() -> WrapperNames is
-    let r: error::HpmResult<WrapperNames> = db::load_wrapper_names()
+    let r: hpm_error::HpmResult<WrapperNames> = db::load_wrapper_names()
     match r is
         HpmResult::Ok(wn) => return wn
         HpmResult::Err(_) => return wrapper_names_new()
@@ -156,11 +156,11 @@ end
 
 ;; ── Load / Save ──────────────────────────────────────────────────────
 
-pub fn state_load() -> error::HpmResult<State> is
+pub fn state_load() -> hpm_error::HpmResult<State> is
     return db::load_state()
 end
 
-pub fn state_save(s: State) -> error::HpmResult<bool> is
+pub fn state_save(s: State) -> hpm_error::HpmResult<bool> is
     return db::save_state(s)
 end
 
