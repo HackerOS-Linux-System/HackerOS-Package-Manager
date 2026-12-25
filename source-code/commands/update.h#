@@ -1,7 +1,7 @@
 using: 2027
 
-mod colors
-mod error
+get [bit::colors] from [*]
+mod hpm_error
 mod repo
 mod state
 mod utils
@@ -12,7 +12,6 @@ mod hooks
 mod squash
 mod paths
 
-get [std::fmt] from [*]
 
 struct UpdateItem is
     pub pkg:     string
@@ -20,26 +19,26 @@ struct UpdateItem is
     pub new_ver: string
 end
 
-pub fn update() -> error::HpmResult<bool> is
-    let lock_r: error::HpmResult<int> = utils::acquire_lock()
+pub fn update() -> hpm_error::HpmResult<bool> is
+    let lock_r: hpm_error::HpmResult<int> = utils::acquire_lock()
     match lock_r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(lock_fd) => is
-            let result: error::HpmResult<bool> = update_inner()
+            let result: hpm_error::HpmResult<bool> = update_inner()
             utils::release_lock(lock_fd)
             return result
         end
     end
 end
 
-fn update_inner() -> error::HpmResult<bool> is
-    let rm_r: error::HpmResult<repo::RepoManager> = repo::repo_manager_load()
+fn update_inner() -> hpm_error::HpmResult<bool> is
+    let rm_r: hpm_error::HpmResult<repo::RepoManager> = repo::repo_manager_load()
     match rm_r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(rm) => is
-            let s_r: error::HpmResult<state::State> = state::state_load()
+            let s_r: hpm_error::HpmResult<state::State> = state::state_load()
             match s_r is
-                HpmResult::Err(e) => return error::HpmResult::Err(e)
+                HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
                 HpmResult::Ok(initial_state) => is
                     let mut s: state::State = initial_state
                     writeln("→ Checking for updates...\n")
@@ -59,13 +58,13 @@ fn update_inner() -> error::HpmResult<bool> is
                         if current_ver != "" is
                             let idx: int = state::find_index(s.packages, pkg_name, current_ver)
                             if idx >= 0 && s.packages[idx].pinned is
-                                writeln("  ⊙ " + fmt::dim(pkg_name) + " pinned at " + fmt::dim(current_ver) + " — skipping")
+                                writeln("  ⊙ " + colors::dim(pkg_name) + " pinned at " + colors::dim(current_ver) + " — skipping")
                             else is
                                 let url: string = repo::get_package_url(rm, pkg_name)
                                 if url == "" is
                                     writeln("  ⚠ " + pkg_name + " not in index — skipping")
                                 else is
-                                    let versions_r: error::HpmResult<[repo::TagManifest]> = repo::get_package_versions(rm, pkg_name)
+                                    let versions_r: hpm_error::HpmResult<[repo::TagManifest]> = repo::get_package_versions(rm, pkg_name)
                                     match versions_r is
                                         HpmResult::Ok(versions) => is
                                             if array_len(versions) > 0 is
@@ -84,15 +83,15 @@ fn update_inner() -> error::HpmResult<bool> is
                     end
 
                     if array_len(to_update) == 0 is
-                        writeln(fmt::red("✔") + " All packages are up to date.")
-                        return error::HpmResult::Ok(true)
+                        writeln(colors::red("✔") + " All packages are up to date.")
+                        return hpm_error::HpmResult::Ok(true)
                     end
 
                     writeln("→ Updates available:\n")
                     let mut ui: int = 0
                     while ui < array_len(to_update) is
                         let it: UpdateItem = to_update[ui]
-                        writeln("  ↑ " + colors::white(it.pkg) + " " + fmt::red(it.old_ver) + " → " + fmt::red(it.new_ver))
+                        writeln("  ↑ " + colors::white(it.pkg) + " " + colors::red(it.old_ver) + " → " + colors::red(it.new_ver))
                         ui += 1
                     end
                     writeln("")
@@ -119,30 +118,30 @@ fn update_inner() -> error::HpmResult<bool> is
                     let mut ti: int = 0
                     while ti < array_len(to_update) is
                         let it: UpdateItem = to_update[ti]
-                        writeln("→ Updating " + colors::white(it.pkg) + " " + fmt::red(it.old_ver) + " → " + fmt::red(it.new_ver))
+                        writeln("→ Updating " + colors::white(it.pkg) + " " + colors::red(it.old_ver) + " → " + colors::red(it.new_ver))
 
-                        let install_r: error::HpmResult<state::State> = installer::install_single(it.pkg, it.new_ver, rm, s, true)
+                        let install_r: hpm_error::HpmResult<state::State> = installer::install_single(it.pkg, it.new_ver, rm, s, true)
                         match install_r is
                             HpmResult::Ok(new_s) => is
                                 s = new_s
-                                let remove_r: error::HpmResult<state::State> = remove::remove_version(it.pkg, it.old_ver, s)
+                                let remove_r: hpm_error::HpmResult<state::State> = remove::remove_version(it.pkg, it.old_ver, s)
                                 match remove_r is
                                     HpmResult::Ok(s2) => s = s2
-                                    HpmResult::Err(e) => writeln("  ⚠ Could not remove old " + it.pkg + "@" + it.old_ver + ": " + error::message(e))
+                                    HpmResult::Err(e) => writeln("  ⚠ Could not remove old " + it.pkg + "@" + it.old_ver + ": " + hpm_error::message(e))
                                 end
 
                                 let new_pkg_path: string = paths::store_path() + it.pkg + "/" + it.new_ver
                                 squash::ensure_mounted(new_pkg_path)
                                 if hooks::hook_exists(new_pkg_path, hooks::HookKind::PostUpdate) is
-                                    let nm_r: error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(new_pkg_path)
+                                    let nm_r: hpm_error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(new_pkg_path)
                                     match nm_r is
                                         HpmResult::Ok(new_manifest) => is
                                             let ctx: hooks::HookContext = hooks::HookContext {
                                                 pkg_name: it.pkg, pkg_version: it.new_ver, store_path: paths::store_path(), old_version: it.old_ver,
                                             }
-                                            let hr: error::HpmResult<bool> = hooks::run_hook(new_pkg_path, hooks::HookKind::PostUpdate, ctx, new_manifest)
+                                            let hr: hpm_error::HpmResult<bool> = hooks::run_hook(new_pkg_path, hooks::HookKind::PostUpdate, ctx, new_manifest)
                                             match hr is
-                                                HpmResult::Err(e) => writeln("  ⚠ post-update hook failed for " + it.pkg + ": " + error::message(e))
+                                                HpmResult::Err(e) => writeln("  ⚠ post-update hook failed for " + it.pkg + ": " + hpm_error::message(e))
                                                 HpmResult::Ok(_)  => is end
                                             end
                                         end
@@ -152,21 +151,21 @@ fn update_inner() -> error::HpmResult<bool> is
                                 updated = updated + 1
                             end
                             HpmResult::Err(e) => is
-                                writeln("  ✗ Failed to update " + colors::white(it.pkg) + ": " + error::message(e))
+                                writeln("  ✗ Failed to update " + colors::white(it.pkg) + ": " + hpm_error::message(e))
                                 failed = array_push(failed, it.pkg)
                             end
                         end
                         ti += 1
                     end
 
-                    let save_r: error::HpmResult<bool> = state::state_save(s)
-                    if error::is_err(save_r) is return save_r end
+                    let save_r: hpm_error::HpmResult<bool> = state::state_save(s)
+                    if hpm_error::is_err(save_r) is return save_r end
 
-                    writeln("\n" + fmt::red("✔") + " Updated " + to_string(updated) + " package(s).")
+                    writeln("\n" + colors::red("✔") + " Updated " + to_string(updated) + " package(s).")
                     if array_len(failed) > 0 is
-                        writeln(fmt::red("✗") + " Failed: " + failed.join(", "))
+                        writeln(colors::red("✗") + " Failed: " + failed.join(", "))
                     end
-                    return error::HpmResult::Ok(true)
+                    return hpm_error::HpmResult::Ok(true)
                 end
             end
         end
@@ -183,7 +182,7 @@ fn contains_str(arr: [string], target: string) -> bool is
 end
 
 fn manifest_at_version(rm: repo::RepoManager, pkg: string, version: string) -> manifest::Manifest is
-    let versions_r: error::HpmResult<[repo::TagManifest]> = repo::get_package_versions(rm, pkg)
+    let versions_r: hpm_error::HpmResult<[repo::TagManifest]> = repo::get_package_versions(rm, pkg)
     match versions_r is
         HpmResult::Ok(versions) => is
             let mut i: int = 0
