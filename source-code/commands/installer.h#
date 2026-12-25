@@ -1,23 +1,23 @@
 using: 2027
 
-mod error
+get [bit::colors] from [*]
+mod hpm_error
 mod manifest
 mod repo
 mod state
 mod utils
+mod entry_repo
 mod hooks
 mod sandbox
 mod squash
 mod recipe
 mod native
 mod paths
-mod colors
 mod verbose
 mod remove
 
 get [std::regex] from [*]
 get [std::fs] from [*]
-get [std::fmt] from [*]
 get [std::io] from [*]
 get [std::env] from [*]
 get [std::time] from [*]
@@ -103,15 +103,15 @@ fn resolve_wrapper_name(bin_name: string, pkg_name: string) -> string is
         let pkg: string = string_slice(conflict, 4, string_len(conflict))
         if pkg == pkg_name is chosen = bin_name
         else is
-            writeln("  ⚠ " + fmt::bold("Conflict:") + " " + paths::bin_dir() + "/" + bin_name + " used by '" + colors::white(pkg) + "'")
+            writeln("  ⚠ " + colors::bold("Conflict:") + " " + paths::bin_dir() + "/" + bin_name + " used by '" + colors::white(pkg) + "'")
             chosen = ask_wrapper_resolution(bin_name, pkg_name, "another hpm package")
         end
     elsif conflict == wc_foreign() is
         let ft: string = describe_foreign_file(target)
-        writeln("  ⚠ " + fmt::bold("Conflict:") + " " + paths::bin_dir() + "/" + colors::white(bin_name) + " exists (" + fmt::dim(ft) + ")")
+        writeln("  ⚠ " + colors::bold("Conflict:") + " " + paths::bin_dir() + "/" + colors::white(bin_name) + " exists (" + colors::dim(ft) + ")")
         chosen = ask_wrapper_resolution(bin_name, pkg_name, ft)
     else is
-        writeln("  " + fmt::red("✗") + " " + paths::bin_dir() + "/" + colors::white(bin_name) + " is a critical system tool — blocked.")
+        writeln("  " + colors::red("✗") + " " + paths::bin_dir() + "/" + colors::white(bin_name) + " is a critical system tool — blocked.")
         let suggested: string = pkg_name + "-" + bin_name
         let alt_path: string = paths::bin_dir() + "/" + suggested
         if !fs::exists(alt_path) is
@@ -141,18 +141,18 @@ fn ask_wrapper_resolution(bin_name: string, pkg_name: string, conflict_desc: str
     return custom
 end
 
-fn write_wrapper_atomic(wrapper_path: string, content: string) -> error::HpmResult<bool> is
+fn write_wrapper_atomic(wrapper_path: string, content: string) -> hpm_error::HpmResult<bool> is
     let tmp_path: string = wrapper_path + ".hpm.tmp"
     fs::write(tmp_path, content)
-    let r: error::HpmResult<bool> = utils::make_executable(tmp_path)
-    if error::is_err(r) is return r end
+    let r: hpm_error::HpmResult<bool> = utils::make_executable(tmp_path)
+    if hpm_error::is_err(r) is return r end
     fs::rename(tmp_path, wrapper_path)
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
 ;; ── Punkt wejścia ────────────────────────────────────────────────────
 
-pub fn install(specs_raw: [string]) -> error::HpmResult<bool> is
+pub fn install(specs_raw: [string]) -> hpm_error::HpmResult<bool> is
     let use_release: bool = contains_str(specs_raw, "--release")
     let require_signed: bool = contains_str(specs_raw, "--require-signed")
     if contains_str(specs_raw, "--verbose") || contains_str(specs_raw, "-v") is
@@ -169,33 +169,33 @@ pub fn install(specs_raw: [string]) -> error::HpmResult<bool> is
     end
 
     if require_signed && !use_release is
-        writeln(fmt::red("✗") + " --require-signed only makes sense together with --release")
+        writeln(colors::red("✗") + " --require-signed only makes sense together with --release")
         exit(1)
     end
     if array_len(specs) == 0 is
-        writeln(fmt::red("✗") + " Usage: hpm install <package>[@<version>]... | @<tag>... [--release] [--require-signed] [--verbose]")
+        writeln(colors::red("✗") + " Usage: hpm install <package>[@<version>]... | @<tag>... [--release] [--require-signed] [--verbose]")
         exit(1)
     end
 
-    let lock_r: error::HpmResult<int> = utils::acquire_lock()
+    let lock_r: hpm_error::HpmResult<int> = utils::acquire_lock()
     match lock_r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(lock_fd) => is
-            let result: error::HpmResult<bool> = install_inner(specs, use_release, require_signed)
+            let result: hpm_error::HpmResult<bool> = install_inner(specs, use_release, require_signed)
             utils::release_lock(lock_fd)
             return result
         end
     end
 end
 
-fn install_inner(specs: [string], use_release: bool, require_signed: bool) -> error::HpmResult<bool> is
-    let rm_r: error::HpmResult<repo::RepoManager> = repo::repo_manager_load()
+fn install_inner(specs: [string], use_release: bool, require_signed: bool) -> hpm_error::HpmResult<bool> is
+    let rm_r: hpm_error::HpmResult<repo::RepoManager> = repo::repo_manager_load()
     match rm_r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(rm) => is
-            let s_r: error::HpmResult<state::State> = state::state_load()
+            let s_r: hpm_error::HpmResult<state::State> = state::state_load()
             match s_r is
-                HpmResult::Err(e) => return error::HpmResult::Err(e)
+                HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
                 HpmResult::Ok(initial_state) => is
                     let mut s: state::State = initial_state
 
@@ -229,8 +229,8 @@ fn install_inner(specs: [string], use_release: bool, require_signed: bool) -> er
                         i += 1
                     end
 
-                    let dup_r: error::HpmResult<bool> = check_inter_package_conflicts(expanded)
-                    if error::is_err(dup_r) is return dup_r end
+                    let dup_r: hpm_error::HpmResult<bool> = check_inter_package_conflicts(expanded)
+                    if hpm_error::is_err(dup_r) is return dup_r end
 
                     let mut to_install: [string] = []
                     let mut ei: int = 0
@@ -240,18 +240,18 @@ fn install_inner(specs: [string], use_release: bool, require_signed: bool) -> er
                         let pkg_name: string = parts[0]
                         let requested_ver: string = parts[1]
                         if repo::get_package_url(rm, pkg_name) == "" is
-                            return error::HpmResult::Err(error::HpmError::PackageNotFound(pkg_name + "' not found.\n  Run `hpm refresh` to refresh."))
+                            return hpm_error::HpmResult::Err(hpm_error::HpmError::PackageNotFound(pkg_name + "' not found.\n  Run `hpm refresh` to refresh."))
                         end
                         if requested_ver != "" is
                             if state::find_index(s.packages, pkg_name, requested_ver) >= 0 is
-                                writeln(fmt::red("✔") + " " + colors::white(pkg_name) + "@" + colors::white(requested_ver) + " is already installed")
+                                writeln(colors::red("✔") + " " + colors::white(pkg_name) + "@" + colors::white(requested_ver) + " is already installed")
                                 ei += 1
                                 continue
                             end
                         else is
                             let cur: string = state::get_current_version(pkg_name, paths::store_path())
                             if cur != "" is
-                                writeln(fmt::red("✔") + " " + colors::white(pkg_name) + " is already installed (" + colors::white(cur) + ")")
+                                writeln(colors::red("✔") + " " + colors::white(pkg_name) + " is already installed (" + colors::white(cur) + ")")
                                 ei += 1
                                 continue
                             end
@@ -261,13 +261,13 @@ fn install_inner(specs: [string], use_release: bool, require_signed: bool) -> er
                     end
 
                     if array_len(to_install) == 0 is
-                        writeln(fmt::red("✔") + " Nothing to do.")
-                        return error::HpmResult::Ok(true)
+                        writeln(colors::red("✔") + " Nothing to do.")
+                        return hpm_error::HpmResult::Ok(true)
                     end
 
-                    let solved_r: error::HpmResult<[AssignedPkg]> = solve_batch_versions(to_install, rm, s)
+                    let solved_r: hpm_error::HpmResult<[AssignedPkg]> = solve_batch_versions(to_install, rm, s)
                     match solved_r is
-                        HpmResult::Err(e) => return error::HpmResult::Err(e)
+                        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
                         HpmResult::Ok(resolved) => is
                             s = state::push_snapshot(s, "pre-install " + to_install.join(", "))
                             let mut any_installed: bool = false
@@ -278,16 +278,16 @@ fn install_inner(specs: [string], use_release: bool, require_signed: bool) -> er
                                 let pkg_name: string = parts[0]
                                 let selected_ver: string = assignment_version_of(resolved, pkg_name)
                                 if selected_ver == "" is
-                                    return error::HpmResult::Err(error::HpmError::Manifest("Internal error: no resolved version for '" + pkg_name + "'"))
+                                    return hpm_error::HpmResult::Err(hpm_error::HpmError::Manifest("Internal error: no resolved version for '" + pkg_name + "'"))
                                 end
 
-                                let install_r: error::HpmResult<state::State> = if use_release then
+                                let install_r: hpm_error::HpmResult<state::State> = if use_release then
                                     install_single_from_release(pkg_name, selected_ver, rm, s, true, require_signed)
                                 else
                                     install_single(pkg_name, selected_ver, rm, s, true)
 
                                 match install_r is
-                                    HpmResult::Err(e) => return error::HpmResult::Err(e)
+                                    HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
                                     HpmResult::Ok(new_s) => s = new_s
                                 end
                                 any_installed = true
@@ -295,10 +295,10 @@ fn install_inner(specs: [string], use_release: bool, require_signed: bool) -> er
                             end
 
                             if any_installed is
-                                let save_r: error::HpmResult<bool> = state::state_save(s)
-                                if error::is_err(save_r) is return save_r end
+                                let save_r: hpm_error::HpmResult<bool> = state::state_save(s)
+                                if hpm_error::is_err(save_r) is return save_r end
                             end
-                            return error::HpmResult::Ok(true)
+                            return hpm_error::HpmResult::Ok(true)
                         end
                     end
                 end
@@ -320,7 +320,7 @@ fn split_spec(spec: string) -> [string] is
     return [string_slice(spec, 0, at), string_slice(spec, at + 1, string_len(spec))]
 end
 
-fn check_inter_package_conflicts(specs: [string]) -> error::HpmResult<bool> is
+fn check_inter_package_conflicts(specs: [string]) -> hpm_error::HpmResult<bool> is
     let mut names: [string] = []
     let mut i: int = 0
     while i < array_len(specs) is
@@ -332,13 +332,13 @@ fn check_inter_package_conflicts(specs: [string]) -> error::HpmResult<bool> is
         let mut b: int = a + 1
         while b < array_len(names) is
             if names[a] == names[b] is
-                return error::HpmResult::Err(error::HpmError::InvalidArg("Duplicate package '" + names[a] + "' in install list"))
+                return hpm_error::HpmResult::Err(hpm_error::HpmError::InvalidArg("Duplicate package '" + names[a] + "' in install list"))
             end
             b += 1
         end
         a += 1
     end
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
 ;; ── Solver (backtracking) ────────────────────────────────────────────
@@ -428,7 +428,7 @@ pub fn backtrack_solve(order: [string], idx: int, candidates: [PkgCandidates], s
     return SolveResult { solved: false, assignment: assignment, steps_left: remaining_steps }
 end
 
-fn solve_batch_versions(specs: [string], rm: repo::RepoManager, s: state::State) -> error::HpmResult<[AssignedPkg]> is
+fn solve_batch_versions(specs: [string], rm: repo::RepoManager, s: state::State) -> hpm_error::HpmResult<[AssignedPkg]> is
     writeln("→ Resolving versions for " + to_string(array_len(specs)) + " package(s)...")
 
     let mut candidates: [PkgCandidates] = []
@@ -440,9 +440,9 @@ fn solve_batch_versions(specs: [string], rm: repo::RepoManager, s: state::State)
         let pkg_name: string = parts[0]
         let requested_ver: string = parts[1]
 
-        let versions_r: error::HpmResult<[repo::TagManifest]> = repo::get_package_versions(rm, pkg_name)
+        let versions_r: hpm_error::HpmResult<[repo::TagManifest]> = repo::get_package_versions(rm, pkg_name)
         match versions_r is
-            HpmResult::Err(e) => return error::HpmResult::Err(e)
+            HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
             HpmResult::Ok(all_versions) => is
                 let mut cand_versions: [string] = []
                 let mut cand_manifests: [manifest::Manifest] = []
@@ -459,7 +459,7 @@ fn solve_batch_versions(specs: [string], rm: repo::RepoManager, s: state::State)
                         vi += 1
                     end
                     if !found is
-                        return error::HpmResult::Err(error::HpmError::VersionNotFound(pkg_name, requested_ver))
+                        return hpm_error::HpmResult::Err(hpm_error::HpmError::VersionNotFound(pkg_name, requested_ver))
                     end
                 else is
                     ;; najnowsze najpierw, do max_candidates_per_pkg()
@@ -476,7 +476,7 @@ fn solve_batch_versions(specs: [string], rm: repo::RepoManager, s: state::State)
                 end
 
                 if array_len(cand_versions) == 0 is
-                    return error::HpmResult::Err(error::HpmError::Manifest(
+                    return hpm_error::HpmResult::Err(hpm_error::HpmError::Manifest(
                         "No installable version found for '" + pkg_name + "' — this repository has no usable git tags.\n" +
                         "  hpm reads installable versions ONLY from git tags. Push one:\n\n" +
                         "  git tag <version>          (e.g. git tag 1.0.15, matching info.hk's version)\n  git push origin <version>\n\n" +
@@ -499,9 +499,9 @@ fn solve_batch_versions(specs: [string], rm: repo::RepoManager, s: state::State)
             details = array_push(details, "  " + order[di] + " — tried: " + pc.versions.join(", "))
             di += 1
         end
-        return error::HpmResult::Err(error::HpmError::Manifest(
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Manifest(
             "Could not find a conflict-free combination of versions for this batch:\n" + details.join("\n") +
-            "\n  Try installing these one at a time, or pin exact versions with '" + fmt::dim("pkg@version") + "'."))
+            "\n  Try installing these one at a time, or pin exact versions with '" + colors::dim("pkg@version") + "'."))
     end
 
     let mut ri: int = 0
@@ -514,8 +514,8 @@ fn solve_batch_versions(specs: [string], rm: repo::RepoManager, s: state::State)
         ri += 1
     end
 
-    writeln("  " + fmt::red("✔") + " Resolved: " + assignment_summary(result.assignment))
-    return error::HpmResult::Ok(result.assignment)
+    writeln("  " + colors::red("✔") + " Resolved: " + assignment_summary(result.assignment))
+    return hpm_error::HpmResult::Ok(result.assignment)
 end
 
 fn assignment_summary(assignment: [AssignedPkg]) -> string is
@@ -533,27 +533,34 @@ end
 pub fn which_hpm_for_wrappers() -> string is
     if utils::command_exists("hpm") is return "hpm" end
     writeln("  ⚠ 'hpm' is not on PATH — wrappers will point at a fixed path for now.")
-    writeln("    Put hpm on PATH (e.g. " + fmt::dim("~/.local/bin") + ") and reinstall to make wrappers portable.")
+    writeln("    Put hpm on PATH (e.g. " + colors::dim("~/.local/bin") + ") and reinstall to make wrappers portable.")
     return "hpm"
 end
 
 ;; Wyciąga drzewo danego rev (tag/commit/HEAD) z lokalnego klonu do `dest`
 ;; przez `git archive` (szybkie, bez checkoutu roboczego drzewa).
-fn checkout_rev_to_dir(repo_path: string, rev: string, dest: string) -> error::HpmResult<bool> is
+fn checkout_rev_to_dir(repo_path: string, rev: string, dest: string) -> hpm_error::HpmResult<bool> is
     utils::mkdir_all(dest)
+    if entry_repo::is_entry(repo_path) is
+        let content: string = entry_repo::query(repo_path, ["show", rev + ":info.hk"])
+        if content == "" || !fs::write(dest + "/info.hk", content) is
+            return hpm_error::HpmResult::Err(hpm_error::HpmError::Git("cannot export " + rev))
+        end
+        return hpm_error::HpmResult::Ok(true)
+    end
     ;; Bez `sh -c "git archive | tar -x"`: tar do pliku, potem statyczne libarchive.
     let tarball: string = env::temp_dir() + "/hpm-rev-" + to_string(time::now_unix()) + ".tar"
-    let r: error::HpmResult<int> = utils::run_command("git", ["-C", repo_path, "archive", "--format=tar", "-o", tarball, rev])
+    let r: hpm_error::HpmResult<int> = utils::run_command("git", ["-C", repo_path, "archive", "--format=tar", "-o", tarball, rev])
     match r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(code) => is
             if code != 0 is
                 if fs::exists(tarball) is fs::remove(tarball) end
-                return error::HpmResult::Err(error::HpmError::Git("git archive failed for " + rev))
+                return hpm_error::HpmResult::Err(hpm_error::HpmError::Git("git archive failed for " + rev))
             end
         end
     end
-    let xr: error::HpmResult<bool> = native::archive_extract(tarball, dest, 0)
+    let xr: hpm_error::HpmResult<bool> = native::archive_extract(tarball, dest, 0)
     fs::remove(tarball)
     return xr
 end
@@ -577,20 +584,20 @@ end
 
 ;; ── install_single / install_single_from_release ───────────────────
 
-pub fn install_single(pkg_name: string, version: string, rm: repo::RepoManager, s: state::State, manually_installed: bool) -> error::HpmResult<state::State> is
+pub fn install_single(pkg_name: string, version: string, rm: repo::RepoManager, s: state::State, manually_installed: bool) -> hpm_error::HpmResult<state::State> is
     let pkg_url: string = repo::get_package_url(rm, pkg_name)
-    if pkg_url == "" is return error::HpmResult::Err(error::HpmError::PackageNotFound(pkg_name)) end
+    if pkg_url == "" is return hpm_error::HpmResult::Err(hpm_error::HpmError::PackageNotFound(pkg_name)) end
 
     writeln("→ Fetching " + colors::white(pkg_name) + "...")
-    let repo_r: error::HpmResult<string> = repo::clone_package_repo(pkg_name, pkg_url)
+    let repo_r: hpm_error::HpmResult<string> = repo::clone_package_repo(pkg_name, pkg_url)
     match repo_r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(repo_path) => is
             let src: repo::RepoSource = repo::parse_source(pkg_url)
             let mut selected_version: string = version
             let mut rev: string = ""
 
-            let versions_r: error::HpmResult<[repo::TagManifest]> = repo::get_package_versions(rm, pkg_name)
+            let versions_r: hpm_error::HpmResult<[repo::TagManifest]> = repo::get_package_versions(rm, pkg_name)
             match versions_r is
                 HpmResult::Ok(vs) => is
                     if version == "" && array_len(vs) > 0 is
@@ -603,13 +610,13 @@ pub fn install_single(pkg_name: string, version: string, rm: repo::RepoManager, 
                     end
                 end
                 HpmResult::Err(e) => is
-                    if src.subdir != "" is return error::HpmResult::Err(e) end
+                    if src.subdir != "" is return hpm_error::HpmResult::Err(e) end
                 end
             end
 
             if rev == "" is
                 if src.subdir != "" is
-                    return error::HpmResult::Err(error::HpmError::VersionNotFound(pkg_name, selected_version))
+                    return hpm_error::HpmResult::Err(hpm_error::HpmError::VersionNotFound(pkg_name, selected_version))
                 end
                 if version == "" is
                     writeln("  ⚠ No tags for '" + pkg_name + "', installing from HEAD.")
@@ -620,16 +627,16 @@ pub fn install_single(pkg_name: string, version: string, rm: repo::RepoManager, 
                 end
             end
 
-            writeln("  → Extracting " + colors::white(pkg_name) + "@" + fmt::red(selected_version) + "...")
+            writeln("  → Extracting " + colors::white(pkg_name) + "@" + colors::red(selected_version) + "...")
             let checkout_dir: string = env::temp_dir() + "/hpm-checkout-" + pkg_name + "-" + to_string(time::now_unix())
-            let ext_r: error::HpmResult<bool> = checkout_rev_to_dir(repo_path, repo::tree_spec(rev, src.subdir), checkout_dir)
-            if error::is_err(ext_r) is
+            let ext_r: hpm_error::HpmResult<bool> = checkout_rev_to_dir(repo_path, repo::tree_spec(rev, src.subdir), checkout_dir)
+            if hpm_error::is_err(ext_r) is
                 ;; fallback: spróbuj gołej wersji (bez "v")
-                let ext_r2: error::HpmResult<bool> = checkout_rev_to_dir(repo_path, repo::tree_spec(selected_version, src.subdir), checkout_dir)
-                if error::is_err(ext_r2) is match ext_r2 is HpmResult::Err(e) => return error::HpmResult::Err(e) HpmResult::Ok(_) => is end end end
+                let ext_r2: hpm_error::HpmResult<bool> = checkout_rev_to_dir(repo_path, repo::tree_spec(selected_version, src.subdir), checkout_dir)
+                if hpm_error::is_err(ext_r2) is match ext_r2 is HpmResult::Err(e) => return hpm_error::HpmResult::Err(e) HpmResult::Ok(_) => is end end end
             end
 
-            let result: error::HpmResult<state::State> = finish_install(pkg_name, selected_version, checkout_dir, rm, s, manually_installed)
+            let result: hpm_error::HpmResult<state::State> = finish_install(pkg_name, selected_version, checkout_dir, rm, s, manually_installed)
             fs::rmdir_all(checkout_dir)
             return result
         end
@@ -637,24 +644,24 @@ pub fn install_single(pkg_name: string, version: string, rm: repo::RepoManager, 
 end
 
 pub fn install_single_from_release(pkg_name: string, tag: string, rm: repo::RepoManager, s: state::State,
-                                   manually_installed: bool, require_signed: bool) -> error::HpmResult<state::State> is
+                                   manually_installed: bool, require_signed: bool) -> hpm_error::HpmResult<state::State> is
     let pkg_url: string = repo::get_package_url(rm, pkg_name)
-    if pkg_url == "" is return error::HpmResult::Err(error::HpmError::PackageNotFound(pkg_name)) end
+    if pkg_url == "" is return hpm_error::HpmResult::Err(hpm_error::HpmError::PackageNotFound(pkg_name)) end
 
     writeln("→ Resolving GitHub release for " + colors::white(pkg_name) + "...")
     let owner_repo: [string] = repo::parse_github_owner_repo(pkg_url)
     if repo::parse_source(repo::get_package_url(rm, pkg_name)).file != "" is
-        return error::HpmResult::Err(error::HpmError::InvalidArg("'" + pkg_name + "' is a single-file entry — install it without --release"))
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::InvalidArg("'" + pkg_name + "' is a single-file entry — install it without --release"))
     end
     if array_len(owner_repo) < 2 is
-        return error::HpmResult::Err(error::HpmError::InvalidArg("--release requires a github.com repo URL in repo.json for '" + pkg_name + "' (got: " + pkg_url + ")"))
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::InvalidArg("--release requires a github.com repo URL in repo.json for '" + pkg_name + "' (got: " + pkg_url + ")"))
     end
     let owner: string = owner_repo[0]
     let repo_name: string = owner_repo[1]
 
-    let rel_r: error::HpmResult<repo::GithubRelease> = repo::fetch_github_release(owner, repo_name, tag)
+    let rel_r: hpm_error::HpmResult<repo::GithubRelease> = repo::fetch_github_release(owner, repo_name, tag)
     match rel_r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(release) => is
             let mut hpm_asset: repo::GithubAsset = repo::GithubAsset { name: "", browser_download_url: "" }
             let mut sha_asset: repo::GithubAsset = repo::GithubAsset { name: "", browser_download_url: "" }
@@ -666,7 +673,7 @@ pub fn install_single_from_release(pkg_name: string, tag: string, rm: repo::Repo
                 ai += 1
             end
             if hpm_asset.name == "" is
-                return error::HpmResult::Err(error::HpmError::Manifest(
+                return hpm_error::HpmResult::Err(hpm_error::HpmError::Manifest(
                     "Release '" + release.tag_name + "' of " + owner + "/" + repo_name + " has no .hpm asset for " + pkg_name + ".\n" +
                     "  The maintainer needs to run `hpm build --output name.hpm` and attach it to the Release."))
             end
@@ -680,8 +687,8 @@ pub fn install_single_from_release(pkg_name: string, tag: string, rm: repo::Repo
 
             writeln("  → Downloading " + colors::white(hpm_asset.name) + "...")
             let tmp_archive: string = env::temp_dir() + "/hpm-release-" + to_string(time::now_unix()) + ".hpm"
-            let dl_r: error::HpmResult<bool> = utils::download_file(hpm_asset.browser_download_url, tmp_archive)
-            if error::is_err(dl_r) is match dl_r is HpmResult::Err(e) => return error::HpmResult::Err(e) HpmResult::Ok(_) => is end end end
+            let dl_r: hpm_error::HpmResult<bool> = utils::download_file(hpm_asset.browser_download_url, tmp_archive)
+            if hpm_error::is_err(dl_r) is match dl_r is HpmResult::Err(e) => return hpm_error::HpmResult::Err(e) HpmResult::Ok(_) => is end end end
 
             if sha_asset.name != "" is
                 writeln("  → Verifying checksum...")
@@ -689,16 +696,16 @@ pub fn install_single_from_release(pkg_name: string, tag: string, rm: repo::Repo
                 utils::download_file(sha_asset.browser_download_url, tmp_sha)
                 let expected_line: string = string_trim(fs::read(tmp_sha))
                 let expected: string = if array_len(string_split(expected_line, " ")) > 0 then string_split(expected_line, " ")[0] else ""
-                let actual_r: error::HpmResult<string> = utils::compute_file_hash(tmp_archive)
+                let actual_r: hpm_error::HpmResult<string> = utils::compute_file_hash(tmp_archive)
                 match actual_r is
                     HpmResult::Ok(actual) => is
                         if expected != "" && expected != actual is
-                            return error::HpmResult::Err(error::HpmError::Manifest(
+                            return hpm_error::HpmResult::Err(hpm_error::HpmError::Manifest(
                                 "Checksum mismatch for " + hpm_asset.name + "!\n  expected: " + expected + "\n  actual:   " + actual +
                                 "\n  Refusing to install a package whose contents don't match its published checksum."))
                         end
                     end
-                    HpmResult::Err(e) => return error::HpmResult::Err(e)
+                    HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
                 end
                 fs::remove(tmp_sha)
             else is
@@ -709,16 +716,16 @@ pub fn install_single_from_release(pkg_name: string, tag: string, rm: repo::Repo
                 writeln("  → Verifying GPG signature...")
                 let tmp_sig: string = tmp_archive + ".sig"
                 utils::download_file(sig_asset.browser_download_url, tmp_sig)
-                let sig_r: error::HpmResult<string> = verify_sig(tmp_archive, tmp_sig)
+                let sig_r: hpm_error::HpmResult<string> = verify_sig(tmp_archive, tmp_sig)
                 fs::remove(tmp_sig)
                 match sig_r is
-                    HpmResult::Ok(signer) => writeln("  " + fmt::red("✔") + " GPG signature OK, signed by: " + colors::white(signer))
-                    HpmResult::Err(e) => return error::HpmResult::Err(error::HpmError::Manifest(
-                        "GPG signature verification FAILED for " + hpm_asset.name + ": " + error::message(e) +
+                    HpmResult::Ok(signer) => writeln("  " + colors::red("✔") + " GPG signature OK, signed by: " + colors::white(signer))
+                    HpmResult::Err(e) => return hpm_error::HpmResult::Err(hpm_error::HpmError::Manifest(
+                        "GPG signature verification FAILED for " + hpm_asset.name + ": " + hpm_error::message(e) +
                         "\n  Refusing to install a package whose signature doesn't check out."))
                 end
             elsif require_signed is
-                return error::HpmResult::Err(error::HpmError::Manifest(
+                return hpm_error::HpmResult::Err(hpm_error::HpmError::Manifest(
                     "--require-signed was given, but " + hpm_asset.name + " has no .sig asset attached to this release.\n" +
                     "  Refusing to install an unsigned package."))
             else is
@@ -728,19 +735,19 @@ pub fn install_single_from_release(pkg_name: string, tag: string, rm: repo::Repo
             writeln("  → Extracting " + colors::white(hpm_asset.name) + "...")
             let checkout_dir: string = env::temp_dir() + "/hpm-release-checkout-" + to_string(time::now_unix())
             utils::mkdir_all(checkout_dir)
-            let tar_r: error::HpmResult<bool> = native::archive_extract(tmp_archive, checkout_dir, 0)
+            let tar_r: hpm_error::HpmResult<bool> = native::archive_extract(tmp_archive, checkout_dir, 0)
             fs::remove(tmp_archive)
             match tar_r is
-                HpmResult::Err(e) => return error::HpmResult::Err(error::HpmError::Io("Failed to extract " + hpm_asset.name + ": " + error::message(e)))
+                HpmResult::Err(e) => return hpm_error::HpmResult::Err(hpm_error::HpmError::Io("Failed to extract " + hpm_asset.name + ": " + hpm_error::message(e)))
                 HpmResult::Ok(_)  => is end
             end
 
-            let mr: error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(checkout_dir)
+            let mr: hpm_error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(checkout_dir)
             match mr is
-                HpmResult::Err(e) => return error::HpmResult::Err(error::HpmError::Manifest(hpm_asset.name + " does not contain a valid info.hk: " + error::message(e)))
+                HpmResult::Err(e) => return hpm_error::HpmResult::Err(hpm_error::HpmError::Manifest(hpm_asset.name + " does not contain a valid info.hk: " + hpm_error::message(e)))
                 HpmResult::Ok(m) => is
                     let selected_version: string = m.version
-                    let result: error::HpmResult<state::State> = finish_install(pkg_name, selected_version, checkout_dir, rm, s, manually_installed)
+                    let result: hpm_error::HpmResult<state::State> = finish_install(pkg_name, selected_version, checkout_dir, rm, s, manually_installed)
                     fs::rmdir_all(checkout_dir)
                     return result
                 end
@@ -749,42 +756,42 @@ pub fn install_single_from_release(pkg_name: string, tag: string, rm: repo::Repo
     end
 end
 
-fn verify_sig(data_file: string, sig_file: string) -> error::HpmResult<string> is
+fn verify_sig(data_file: string, sig_file: string) -> hpm_error::HpmResult<string> is
     if !utils::command_exists("gpg") is
-        return error::HpmResult::Err(error::HpmError::Sandbox("gpg is not installed — cannot verify signatures"))
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Sandbox("gpg is not installed — cannot verify signatures"))
     end
     let out_file: string = env::temp_dir() + "/hpm-verify-" + to_string(time::now_unix())
     utils::run_command("sh", ["-c", "gpg --status-fd 1 --verify " + shq(sig_file) + " " + shq(data_file) + " > " + shq(out_file) + " 2>&1"])
     let mut output: string = ""
     if fs::exists(out_file) is output = fs::read(out_file) fs::remove(out_file) end
-    if string_contains(output, "[GNUPG:] BADSIG") is return error::HpmResult::Err(error::HpmError::Sandbox("BAD signature")) end
-    if string_contains(output, "[GNUPG:] NO_PUBKEY") is return error::HpmResult::Err(error::HpmError::Sandbox("signing key not in trusted keyring")) end
+    if string_contains(output, "[GNUPG:] BADSIG") is return hpm_error::HpmResult::Err(hpm_error::HpmError::Sandbox("BAD signature")) end
+    if string_contains(output, "[GNUPG:] NO_PUBKEY") is return hpm_error::HpmResult::Err(hpm_error::HpmError::Sandbox("signing key not in trusted keyring")) end
     let lines: [string] = string_split(output, "\n")
     let mut i: int = 0
     while i < array_len(lines) is
         if string_contains(lines[i], "[GNUPG:] GOODSIG") is
             let parts: [string] = string_split(string_trim(lines[i]), " ")
-            if array_len(parts) > 0 is return error::HpmResult::Ok(parts[array_len(parts) - 1]) end
+            if array_len(parts) > 0 is return hpm_error::HpmResult::Ok(parts[array_len(parts) - 1]) end
         end
         i += 1
     end
-    return error::HpmResult::Err(error::HpmError::Sandbox("No valid signatures found"))
+    return hpm_error::HpmResult::Err(hpm_error::HpmError::Sandbox("No valid signatures found"))
 end
 
 ;; ── finish_install: ogon wspólny dla obu ścieżek ────────────────────
 
 fn finish_install(pkg_name: string, selected_version_in: string, src_dir: string, rm: repo::RepoManager,
-                  s: state::State, manually_installed: bool) -> error::HpmResult<state::State> is
+                  s: state::State, manually_installed: bool) -> hpm_error::HpmResult<state::State> is
     let selected_version: string = selected_version_in
-    let mr: error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(src_dir)
+    let mr: hpm_error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(src_dir)
     let mut m: manifest::Manifest = manifest::default_manifest(pkg_name)
     match mr is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(loaded) => m = loaded
     end
 
-    let arch_r: error::HpmResult<bool> = manifest::check_arch_compatibility(m.arch)
-    if error::is_err(arch_r) is match arch_r is HpmResult::Err(e) => return error::HpmResult::Err(e) HpmResult::Ok(_) => is end end end
+    let arch_r: hpm_error::HpmResult<bool> = manifest::check_arch_compatibility(m.arch)
+    if hpm_error::is_err(arch_r) is match arch_r is HpmResult::Err(e) => return hpm_error::HpmResult::Err(e) HpmResult::Ok(_) => is end end end
 
     let has_build_toml: bool = fs::exists(src_dir + "/build.toml")
     let mut build_cfg: repo::BuildConfig = repo::BuildConfig { name: "", source_type: "", download_url: "", binary_path: "",
@@ -795,8 +802,8 @@ fn finish_install(pkg_name: string, selected_version_in: string, src_dir: string
     if array_len(violations) > 0 is
         let mut labeled: [string] = []
         let mut vi: int = 0
-        while vi < array_len(violations) is labeled = array_push(labeled, "  " + fmt::red("✗") + " " + violations[vi]) vi += 1 end
-        return error::HpmResult::Err(error::HpmError::Manifest("Cannot install '" + pkg_name + "': conflicts:\n" + labeled.join("\n")))
+        while vi < array_len(violations) is labeled = array_push(labeled, "  " + colors::red("✗") + " " + violations[vi]) vi += 1 end
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Manifest("Cannot install '" + pkg_name + "': conflicts:\n" + labeled.join("\n")))
     end
 
     let mut s2: state::State = s
@@ -811,10 +818,10 @@ fn finish_install(pkg_name: string, selected_version_in: string, src_dir: string
         if !already_ok is
             writeln("\n  → Installing dep: " + colors::white(dep_name) + (if dep_req == "" then "" else " (" + dep_req + ")"))
             let dep_ver: string = if dep_req == "" || string_starts_with(dep_req, ">") || string_starts_with(dep_req, "=") then "" else dep_req
-            let dep_r: error::HpmResult<state::State> = install_single(dep_name, dep_ver, rm, s2, false)
+            let dep_r: hpm_error::HpmResult<state::State> = install_single(dep_name, dep_ver, rm, s2, false)
             match dep_r is
                 HpmResult::Ok(new_s) => s2 = new_s
-                HpmResult::Err(e)    => return error::HpmResult::Err(e)
+                HpmResult::Err(e)    => return hpm_error::HpmResult::Err(e)
             end
         end
         di += 1
@@ -828,15 +835,15 @@ fn finish_install(pkg_name: string, selected_version_in: string, src_dir: string
         bd += 1
     end
     if array_len(build_deb) > 0 is
-        let ensure_r: error::HpmResult<bool> = utils::ensure_deb_packages(build_deb)
-        if error::is_err(ensure_r) is match ensure_r is HpmResult::Err(e) => return error::HpmResult::Err(e) HpmResult::Ok(_) => is end end end
+        let ensure_r: hpm_error::HpmResult<bool> = utils::ensure_deb_packages(build_deb)
+        if hpm_error::is_err(ensure_r) is match ensure_r is HpmResult::Err(e) => return hpm_error::HpmResult::Err(e) HpmResult::Ok(_) => is end end end
     end
 
     ;; Receptura [recipe]: pobranie i weryfikacja plików przed czymkolwiek innym
     let rcp: recipe::Recipe = recipe::load(src_dir)
     if rcp.present is
         match recipe::prepare(rcp, src_dir) is
-            HpmResult::Err(e) => return error::HpmResult::Err(e)
+            HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
             HpmResult::Ok(_)  => is end
         end
     end
@@ -844,23 +851,23 @@ fn finish_install(pkg_name: string, selected_version_in: string, src_dir: string
     ;; Build
     let contents_src: string = src_dir + "/contents"
     if has_build_toml is
-        let cr: error::HpmResult<bool> = run_build_config(build_cfg, src_dir, selected_version, m, pkg_name)
-        if error::is_err(cr) is match cr is HpmResult::Err(e) => return error::HpmResult::Err(e) HpmResult::Ok(_) => is end end end
+        let cr: hpm_error::HpmResult<bool> = run_build_config(build_cfg, src_dir, selected_version, m, pkg_name)
+        if hpm_error::is_err(cr) is match cr is HpmResult::Err(e) => return hpm_error::HpmResult::Err(e) HpmResult::Ok(_) => is end end end
     else is
-        let cr2: error::HpmResult<bool> = run_classic_build(src_dir, m)
-        if error::is_err(cr2) is match cr2 is HpmResult::Err(e) => return error::HpmResult::Err(e) HpmResult::Ok(_) => is end end end
+        let cr2: hpm_error::HpmResult<bool> = run_classic_build(src_dir, m)
+        if hpm_error::is_err(cr2) is match cr2 is HpmResult::Err(e) => return hpm_error::HpmResult::Err(e) HpmResult::Ok(_) => is end end end
     end
 
     if !fs::exists(contents_src) is
-        return error::HpmResult::Err(error::HpmError::Manifest("No 'contents/' for '" + pkg_name + "@" + selected_version + "'"))
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Manifest("No 'contents/' for '" + pkg_name + "@" + selected_version + "'"))
     end
 
     ;; Pre-install hook
     if m.has_hooks is
         let store_path_str: string = paths::store_path() + pkg_name + "/" + selected_version
         let ctx: hooks::HookContext = hooks::HookContext { pkg_name: pkg_name, pkg_version: selected_version, store_path: store_path_str, old_version: "" }
-        let hr: error::HpmResult<bool> = hooks::run_hook(src_dir, hooks::HookKind::PreInstall, ctx, m)
-        if error::is_err(hr) is match hr is HpmResult::Err(e) => return error::HpmResult::Err(e) HpmResult::Ok(_) => is end end end
+        let hr: hpm_error::HpmResult<bool> = hooks::run_hook(src_dir, hooks::HookKind::PreInstall, ctx, m)
+        if hpm_error::is_err(hr) is match hr is HpmResult::Err(e) => return hpm_error::HpmResult::Err(e) HpmResult::Ok(_) => is end end end
     end
 
     ;; Staging atomowy
@@ -870,10 +877,10 @@ fn finish_install(pkg_name: string, selected_version_in: string, src_dir: string
     if fs::exists(staging_dir) is fs::rmdir_all(staging_dir) end
     utils::mkdir_all(staging_dir)
 
-    let copy_r: error::HpmResult<bool> = utils::copy_dir_all(contents_src, staging_dir)
-    if error::is_err(copy_r) is
+    let copy_r: hpm_error::HpmResult<bool> = utils::copy_dir_all(contents_src, staging_dir)
+    if hpm_error::is_err(copy_r) is
         fs::rmdir_all(staging_dir)
-        match copy_r is HpmResult::Err(e) => return error::HpmResult::Err(e) HpmResult::Ok(_) => is end end
+        match copy_r is HpmResult::Err(e) => return hpm_error::HpmResult::Err(e) HpmResult::Ok(_) => is end end
     end
     make_all_binaries_executable(staging_dir, m)
     if fs::exists(src_dir + "/info.hk") is fs::copy(src_dir + "/info.hk", staging_dir + "/info.hk") end
@@ -888,7 +895,7 @@ fn finish_install(pkg_name: string, selected_version_in: string, src_dir: string
             HpmResult::Err(e) => is
                 recipe::revert(pkg_name)
                 fs::rmdir_all(dest_dir)
-                return error::HpmResult::Err(e)
+                return hpm_error::HpmResult::Err(e)
             end
         end
     end
@@ -936,13 +943,13 @@ fn finish_install(pkg_name: string, selected_version_in: string, src_dir: string
 
         let wrapper_path: string = paths::bin_dir() + "/" + wrapper_name
         let content: string = "#!/bin/sh\nexec " + hpm_exe + " run " + pkg_name + " " + bin_rel + " \"$@\"\n"
-        let wr: error::HpmResult<bool> = write_wrapper_atomic(wrapper_path, content)
-        if error::is_err(wr) is match wr is HpmResult::Err(e) => return error::HpmResult::Err(e) HpmResult::Ok(_) => is end end end
+        let wr: hpm_error::HpmResult<bool> = write_wrapper_atomic(wrapper_path, content)
+        if hpm_error::is_err(wr) is match wr is HpmResult::Err(e) => return hpm_error::HpmResult::Err(e) HpmResult::Ok(_) => is end end end
 
         if wrapper_name == bin_name is
-            writeln("  " + fmt::red("✔") + " Wrapper: " + colors::white(bin_name) + " → " + pkg_name + "/" + selected_version + "/" + fmt::dim(bin_rel))
+            writeln("  " + colors::red("✔") + " Wrapper: " + colors::white(bin_name) + " → " + pkg_name + "/" + selected_version + "/" + colors::dim(bin_rel))
         else is
-            writeln("  " + fmt::red("✔") + " Wrapper: " + colors::white(bin_name) + " (as " + fmt::dim(wrapper_name) + ") → " + pkg_name + "/" + selected_version + "/" + fmt::dim(bin_rel))
+            writeln("  " + colors::red("✔") + " Wrapper: " + colors::white(bin_name) + " (as " + colors::dim(wrapper_name) + ") → " + pkg_name + "/" + selected_version + "/" + colors::dim(bin_rel))
         end
         bi += 1
     end
@@ -967,30 +974,30 @@ fn finish_install(pkg_name: string, selected_version_in: string, src_dir: string
         depends_on = array_push(depends_on, if dep_ver != "" then dep_name + "@" + dep_ver else dep_name)
         ddi += 1
     end
-    let checksum_r: error::HpmResult<string> = utils::compute_dir_hash(dest_dir)
+    let checksum_r: hpm_error::HpmResult<string> = utils::compute_dir_hash(dest_dir)
     let checksum: string = unwrap_or_empty_s(checksum_r)
     let s3: state::State = state::update_package(s2, pkg_name, selected_version, checksum, manually_installed, depends_on, m.conflicts)
 
-    let set_r: error::HpmResult<bool> = utils::set_current_version(pkg_dir, selected_version)
-    if error::is_err(set_r) is match set_r is HpmResult::Err(e) => return error::HpmResult::Err(e) HpmResult::Ok(_) => is end end end
+    let set_r: hpm_error::HpmResult<bool> = utils::set_current_version(pkg_dir, selected_version)
+    if hpm_error::is_err(set_r) is match set_r is HpmResult::Err(e) => return hpm_error::HpmResult::Err(e) HpmResult::Ok(_) => is end end end
 
     ;; pliki receptur bywają wskazywane spoza `hpm run` (sesje, std) — nie kompresujemy
-    let comp_r: error::HpmResult<bool> = if rcp.present then error::HpmResult::Ok(false) else squash::compress_after_install(dest_dir)
+    let comp_r: hpm_error::HpmResult<bool> = if rcp.present then hpm_error::HpmResult::Ok(false) else squash::compress_after_install(dest_dir)
     match comp_r is
         HpmResult::Ok(compressed) => is
             if compressed is
                 let sidecar_size: int = squash::on_disk_size(dest_dir)
-                writeln("  " + fmt::red("✔") + " Compressed store (" + fmt::dim(human_bytes(sidecar_size)) + ")")
+                writeln("  " + colors::red("✔") + " Compressed store (" + colors::dim(human_bytes(sidecar_size)) + ")")
             end
         end
-        HpmResult::Err(e) => writeln("  ⚠ Could not compress package store (" + error::message(e) + ") — continuing uncompressed")
+        HpmResult::Err(e) => writeln("  ⚠ Could not compress package store (" + hpm_error::message(e) + ") — continuing uncompressed")
     end
 
-    writeln(fmt::red("✔") + " " + colors::white(pkg_name) + "@" + fmt::red(selected_version) + " installed successfully")
-    return error::HpmResult::Ok(s3)
+    writeln(colors::red("✔") + " " + colors::white(pkg_name) + "@" + colors::red(selected_version) + " installed successfully")
+    return hpm_error::HpmResult::Ok(s3)
 end
 
-fn unwrap_or_empty_s(r: error::HpmResult<string>) -> string is
+fn unwrap_or_empty_s(r: hpm_error::HpmResult<string>) -> string is
     match r is
         HpmResult::Ok(v)  => return v
         HpmResult::Err(_) => return ""
@@ -1020,7 +1027,7 @@ fn install_completions(dest_dir: string, bin_name: string) is
             utils::mkdir_all(targets_dir[i])
             let dst: string = targets_dir[i] + "/" + bin_name + targets_ext[i]
             fs::copy(src, dst)
-            writeln("  " + fmt::red("✔") + " Completion: " + fmt::dim(bin_name + targets_ext[i]) + " → " + fmt::dim(targets_dir[i]))
+            writeln("  " + colors::red("✔") + " Completion: " + colors::dim(bin_name + targets_ext[i]) + " → " + colors::dim(targets_dir[i]))
         end
         i += 1
     end
@@ -1033,7 +1040,7 @@ end
 
 ;; ── Desktop integration ──────────────────────────────────────────────
 
-pub fn install_desktop_integration_pub(dest_dir: string, m: manifest::Manifest, pkg_name: string, hpm_exe: string) -> error::HpmResult<bool> is
+pub fn install_desktop_integration_pub(dest_dir: string, m: manifest::Manifest, pkg_name: string, hpm_exe: string) -> hpm_error::HpmResult<bool> is
     let icon_name: string = install_icon(dest_dir, m, pkg_name)
     utils::mkdir_all(paths::desktop_dir())
     let desktop_path: string = paths::desktop_dir() + "/" + pkg_name + ".desktop"
@@ -1043,14 +1050,14 @@ pub fn install_desktop_integration_pub(dest_dir: string, m: manifest::Manifest, 
         if fs::exists(custom) is
             fs::copy(custom, desktop_path)
             patch_desktop_exec(desktop_path, hpm_exe, pkg_name, m)
-            return error::HpmResult::Ok(true)
+            return hpm_error::HpmResult::Ok(true)
         end
     end
     let found: string = find_file_by_ext(dest_dir, ".desktop")
     if found != "" is
         fs::copy(found, desktop_path)
         patch_desktop_exec(desktop_path, hpm_exe, pkg_name, m)
-        return error::HpmResult::Ok(true)
+        return hpm_error::HpmResult::Ok(true)
     end
 
     let bin_name: string = bin_name_for_pkg(m, pkg_name)
@@ -1070,7 +1077,7 @@ pub fn install_desktop_integration_pub(dest_dir: string, m: manifest::Manifest, 
     if m.desktop.keywords != "" is content = content + "Keywords=" + m.desktop.keywords + "\n" end
     fs::write(desktop_path, content)
     utils::run_command("update-desktop-database", [paths::desktop_dir()])
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
 fn install_icon(dest_dir: string, m: manifest::Manifest, pkg_name: string) -> string is
@@ -1194,7 +1201,7 @@ fn print_binary_not_found_help(dest_dir: string, bin_name: string) is
     let mut i: int = 0
     while i < array_len(entries) is
         if fs::is_file(entries[i]) is
-            let exec_check: error::HpmResult<int> = utils::run_command("test", ["-x", entries[i]])
+            let exec_check: hpm_error::HpmResult<int> = utils::run_command("test", ["-x", entries[i]])
             match exec_check is
                 HpmResult::Ok(code) => is if code == 0 is execs = array_push(execs, entries[i]) end end
                 HpmResult::Err(_)   => is end
@@ -1237,7 +1244,7 @@ end
 
 ;; ── Build (classic [build] commands / build.toml) ───────────────────
 
-pub fn run_classic_build(src_dir: string, m: manifest::Manifest) -> error::HpmResult<bool> is
+pub fn run_classic_build(src_dir: string, m: manifest::Manifest) -> hpm_error::HpmResult<bool> is
     let build_script: string = src_dir + "/build.info"
     if fs::exists(build_script) is
         utils::make_executable(build_script)
@@ -1246,10 +1253,10 @@ pub fn run_classic_build(src_dir: string, m: manifest::Manifest) -> error::HpmRe
     if array_len(m.build.commands) > 0 is
         return sandbox::run_commands(src_dir, m, m.build.commands)
     end
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
-pub fn run_build_config(cfg: repo::BuildConfig, src_dir: string, version: string, m: manifest::Manifest, pkg_name: string) -> error::HpmResult<bool> is
+pub fn run_build_config(cfg: repo::BuildConfig, src_dir: string, version: string, m: manifest::Manifest, pkg_name: string) -> hpm_error::HpmResult<bool> is
     let contents_dir: string = src_dir + "/contents"
     utils::mkdir_all(contents_dir)
     let install_path: string = if cfg.install_path != "" then cfg.install_path else "bin/" + pkg_name
@@ -1258,35 +1265,35 @@ pub fn run_build_config(cfg: repo::BuildConfig, src_dir: string, version: string
     if dest_parent != "" is utils::mkdir_all(dest_parent) end
 
     if cfg.source_type == "prebuilt" || cfg.source_type == "" is
-        return error::HpmResult::Ok(true) ;; już w contents/
+        return hpm_error::HpmResult::Ok(true) ;; już w contents/
     end
 
     if cfg.source_type == "download" is
         let resolved_url: string = string_replace(cfg.download_url, "{{version}}", version)
-        writeln("  → Downloading " + fmt::dim(resolved_url) + "...")
+        writeln("  → Downloading " + colors::dim(resolved_url) + "...")
         let tmp_path: string = env::temp_dir() + "/hpm-dl-" + to_string(time::now_unix())
-        let dl_r: error::HpmResult<bool> = utils::download_file(resolved_url, tmp_path)
-        if error::is_err(dl_r) is match dl_r is HpmResult::Err(e) => return error::HpmResult::Err(e) HpmResult::Ok(_) => is end end end
+        let dl_r: hpm_error::HpmResult<bool> = utils::download_file(resolved_url, tmp_path)
+        if hpm_error::is_err(dl_r) is match dl_r is HpmResult::Err(e) => return hpm_error::HpmResult::Err(e) HpmResult::Ok(_) => is end end end
 
         let is_tar: bool = string_contains(resolved_url, ".tar.") || string_ends_with(resolved_url, ".tgz")
         let is_zip: bool = string_ends_with(resolved_url, ".zip")
         if is_tar is
             let ex: string = env::temp_dir() + "/hpm-extract-" + to_string(time::now_unix())
             utils::mkdir_all(ex)
-            let tr: error::HpmResult<bool> = native::archive_extract(tmp_path, ex, cfg.strip_components)
+            let tr: hpm_error::HpmResult<bool> = native::archive_extract(tmp_path, ex, cfg.strip_components)
             match tr is
                 HpmResult::Ok(_)  => is end
-                HpmResult::Err(e) => return error::HpmResult::Err(error::HpmError::Io("archive extraction failed: " + error::message(e)))
+                HpmResult::Err(e) => return hpm_error::HpmResult::Err(hpm_error::HpmError::Io("archive extraction failed: " + hpm_error::message(e)))
             end
             if cfg.binary_path == "" is utils::copy_dir_all(ex, contents_dir)
             else is fs::copy(ex + "/" + cfg.binary_path, dest) utils::make_executable(dest) end
         elsif is_zip is
             let ex2: string = env::temp_dir() + "/hpm-extract-" + to_string(time::now_unix())
             utils::mkdir_all(ex2)
-            let ur: error::HpmResult<bool> = native::archive_extract(tmp_path, ex2, cfg.strip_components)
+            let ur: hpm_error::HpmResult<bool> = native::archive_extract(tmp_path, ex2, cfg.strip_components)
             match ur is
                 HpmResult::Ok(_)  => is end
-                HpmResult::Err(e) => return error::HpmResult::Err(error::HpmError::Io("zip extraction failed: " + error::message(e)))
+                HpmResult::Err(e) => return hpm_error::HpmResult::Err(hpm_error::HpmError::Io("zip extraction failed: " + hpm_error::message(e)))
             end
             if cfg.binary_path == "" is utils::copy_dir_all(ex2, contents_dir)
             else is fs::copy(ex2 + "/" + cfg.binary_path, dest) utils::make_executable(dest) end
@@ -1295,7 +1302,7 @@ pub fn run_build_config(cfg: repo::BuildConfig, src_dir: string, version: string
             utils::make_executable(dest)
         end
         fs::remove(tmp_path)
-        return error::HpmResult::Ok(true)
+        return hpm_error::HpmResult::Ok(true)
     end
 
     if cfg.source_type == "build" is
@@ -1304,20 +1311,20 @@ pub fn run_build_config(cfg: repo::BuildConfig, src_dir: string, version: string
         let script: string = src_dir + "/_hpm_build.sh"
         fs::write(script, "#!/bin/sh\nset -e\n" + cfg.build_commands.join("\n"))
         utils::make_executable(script)
-        let br: error::HpmResult<bool> = sandbox::run_commands(src_dir, m, ["./_hpm_build.sh"])
+        let br: hpm_error::HpmResult<bool> = sandbox::run_commands(src_dir, m, ["./_hpm_build.sh"])
         fs::remove(script)
-        if error::is_err(br) is match br is HpmResult::Err(e) => return error::HpmResult::Err(e) HpmResult::Ok(_) => is end end end
+        if hpm_error::is_err(br) is match br is HpmResult::Err(e) => return hpm_error::HpmResult::Err(e) HpmResult::Ok(_) => is end end end
 
         let out: string = src_dir + "/" + cfg.build_output
         if !fs::exists(out) is
-            return error::HpmResult::Err(error::HpmError::Manifest("Build output '" + cfg.build_output + "' not found."))
+            return hpm_error::HpmResult::Err(hpm_error::HpmError::Manifest("Build output '" + cfg.build_output + "' not found."))
         end
         if fs::is_dir(out) is utils::copy_dir_all(out, contents_dir)
         else is fs::copy(out, dest) utils::make_executable(dest) end
-        return error::HpmResult::Ok(true)
+        return hpm_error::HpmResult::Ok(true)
     end
 
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
 fn dirname_of(p: string) -> string is
