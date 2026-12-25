@@ -155,7 +155,6 @@ fn dispatch(command: string, sub_args: [string]) -> hpm_error::HpmResult<bool> i
     if command == "repair"     is return repair::repair() end
     if command == "lock"       is return lock::lock(sub_args) end
     if command == "create"     is return create::create(arg_or(sub_args, 0, "")) end
-    if command == "dev" && arg_or(sub_args, 0, "") == "sync" is return sync::sync(utils::array_slice(sub_args, 1, array_len(sub_args))) end
     if command == "dev"        is return dev::dev(sub_args) end ;; ukryta komenda — nie w --help
 
     ;; Krótki błąd + podpowiedź zamiast zalewania terminala całym helpem
@@ -285,7 +284,6 @@ fn print_help() is
     writeln("  create [<name>]                          Interactive package creation wizard")
     writeln("  dev <path>                                Test a local package dir (not in repo-list.json)")
     writeln("  dev <path> run <bin> [args]                ...and run one of its binaries, sandboxed")
-    writeln("  dev sync [manifest] [dir] [--force]        Update repo/packages from HackerOS manifest.hk")
     writeln("")
     writeln(colors::bold("Options:"))
     writeln("  -h, --help                    Show this help")
