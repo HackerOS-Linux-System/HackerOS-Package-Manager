@@ -1,0 +1,119 @@
+using: 2027
+
+;; Wersje z manifestu HackerOS. Pakiet z `manifest => "<narzędzie>"` w [recipe]
+;; NIE zapisuje w info.hk wersji ani adresów binarek. hpm dopisuje je w locie:
+;;
+;;   version        <- [tools] z manifest.hk (bez "v")
+;;   upstream.X     => "REPO PLIK CEL"       -> asset.X (suma: patrz github_digest)
+;;   upstream_git.X => "REPO.git SKĄD DOKĄD" -> git.X   (tag = wersja)
+
+mod hpm_error
+mod utils
+mod hk_parser
+
+get [std::fs] from [*]
+get [std::env] from [*]
+get [std::regex] from [*]
+
+fn org() -> string is return "https://github.com/HackerOS-Linux-System/" end
+
+fn manifest_url() -> string is
+    return env::get_or("HPM_MANIFEST_URL", "https://raw.githubusercontent.com/HackerOS-Linux-System/HackerOS/main/packages/manifest.hk")
+end
+
+fn words(s: string) -> [string] is
+    let mut out: [string] = []
+    for w in string_split(s, " ") is
+        if w != "" is out = array_push(out, w) end
+    end
+    return out
+end
+
+;; Wersja trafia do URL i argumentów gita.
+fn safe_version(v: string) -> bool is
+    if v == "" || string_starts_with(v, "-") || string_contains(v, "..") is return false end
+    for bad in [" ", "/", "\"", "'", "?", "#", "\\"] is
+        if string_contains(v, bad) is return false end
+    end
+    return true
+end
+
+fn fail(msg: string) -> hpm_error::HpmResult<string> is
+    return hpm_error::HpmResult::Err(hpm_error::HpmError::Manifest(msg))
+end
+
+fn read_manifest() -> string is
+    let source: string = manifest_url()
+    if !string_starts_with(source, "https://") is
+        if !fs::is_file(source) is return "" end
+        return fs::read(source)
+    end
+    let resp: utils::HttpResponse = utils::http_get(source)
+    if resp.status != 200 is return "" end
+    return resp.body
+end
+
+;; Treść info.hk bez `manifest` wraca bez zmian.
+pub fn expand(text: string) -> hpm_error::HpmResult<string> is
+    let recipe: hk_parser::HkNode = hk_parser::node_get(hk_parser::parse_hk(text), "recipe")
+    let tool: string = hk_parser::node_get_str(recipe, "manifest")
+    if tool == "" is return hpm_error::HpmResult::Ok(text) end
+
+    let manifest: string = read_manifest()
+    if manifest == "" is return fail("cannot download the version manifest: " + manifest_url()) end
+    let tools: hk_parser::HkNode = hk_parser::node_get(hk_parser::parse_hk(manifest), "tools")
+    ;; nazwy ze spacją są w manifeście w cudzysłowach i parser może je trzymać w kluczu
+    let mut tag: string = hk_parser::node_get_str(tools, tool)
+    if tag == "" is tag = hk_parser::node_get_str(tools, "\"" + tool + "\"") end
+    if !safe_version(tag) is return fail("no usable version for '" + tool + "' in the manifest") end
+    let version: string = if string_starts_with(tag, "v") then string_slice(tag, 1, string_len(tag)) else tag
+
+    let mut generated: [string] = []
+    for key in ["upstream", "upstream_git"] is
+        if !hk_parser::node_has(recipe, key) is continue end
+        let node: hk_parser::HkNode = hk_parser::node_get(recipe, key)
+        for i in 0..array_len(node.vals) is
+            let w: [string] = words(node.vals[i].str_val)
+            let id: string = node.keys[i]
+            if array_len(w) != 3 is return fail("bad " + key + "." + id) end
+            if key == "upstream" is
+                let url: string = org() + w[0] + "/releases/download/" + tag + "/" + w[1]
+                generated = array_push(generated, "-> asset." + id + " => \"" + url + " github " + w[2] + "\"")
+            else is
+                generated = array_push(generated, "-> git." + id + " => \"" + org() + w[0] + " " + tag + " " + w[1] + " " + w[2] + "\"")
+            end
+        end
+    end
+
+    ;; version trafia pod `name`, a pliki pod `manifest`, więc zostają w swoich sekcjach
+    let mut out: [string] = []
+    for line in string_split(text, "\n") is
+        if string_starts_with(line, "-> version ") is continue end
+        out = array_push(out, line)
+        if string_starts_with(line, "-> name ") is out = array_push(out, "-> version => " + version) end
+        if string_starts_with(line, "-> manifest ") is
+            for g in generated is out = array_push(out, g) end
+        end
+    end
+    return hpm_error::HpmResult::Ok(out.join("\n"))
+end
+
+;; SHA-256 pliku z wydania wg GitHub API (pole `digest` assetu). "" gdy brak.
+;; W odpowiedzi `digest` stoi przed `browser_download_url` tego samego assetu.
+pub fn github_digest(url: string) -> string is
+    let prefix: string = "https://github.com/"
+    if !string_starts_with(url, prefix) is return "" end
+    let p: [string] = string_split(string_slice(url, string_len(prefix), string_len(url)), "/")
+    if array_len(p) != 6 || p[2] != "releases" || p[3] != "download" is return "" end
+    let resp: utils::HttpResponse = utils::http_get("https://api.github.com/repos/" + p[0] + "/" + p[1] + "/releases/tags/" + p[4])
+    if resp.status != 200 is return "" end
+    let chunks: [string] = string_split(resp.body, "\"browser_download_url\"")
+    for i in 1..array_len(chunks) is
+        if !string_contains(chunks[i], url + "\"") is continue end
+        let found: [[string]] = regex::captures_all(chunks[i - 1], "\"digest\"[[:space:]]*:[[:space:]]*\"sha256:([0-9a-f]+)\"")
+        if array_len(found) == 0 is return "" end
+        let last: [string] = found[array_len(found) - 1]
+        if array_len(last) >= 2 is return last[1] end
+    end
+    return ""
+end
