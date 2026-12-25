@@ -1,30 +1,29 @@
 using: 2027
 
-mod colors
-mod error
+get [bit::colors] from [*]
+mod hpm_error
 mod state
 mod utils
 mod remove
 
 get [std::io] from [*]
-get [std::fmt] from [*]
 
-pub fn autoremove() -> error::HpmResult<bool> is
-    let lock_r: error::HpmResult<int> = utils::acquire_lock()
+pub fn autoremove() -> hpm_error::HpmResult<bool> is
+    let lock_r: hpm_error::HpmResult<int> = utils::acquire_lock()
     match lock_r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(lock_fd) => is
-            let result: error::HpmResult<bool> = autoremove_inner()
+            let result: hpm_error::HpmResult<bool> = autoremove_inner()
             utils::release_lock(lock_fd)
             return result
         end
     end
 end
 
-fn autoremove_inner() -> error::HpmResult<bool> is
-    let s_r: error::HpmResult<state::State> = state::state_load()
+fn autoremove_inner() -> hpm_error::HpmResult<bool> is
+    let s_r: hpm_error::HpmResult<state::State> = state::state_load()
     match s_r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(initial_state) => is
             let mut s: state::State = initial_state
             let mut removed_total: int = 0
@@ -48,15 +47,15 @@ fn autoremove_inner() -> error::HpmResult<bool> is
                 let answer: string = io::read_line("Remove " + to_string(array_len(orphans)) + " package(s)? [y/N] ")
                 if string_lower(string_trim(answer)) != "y" is
                     writeln("→ Aborted.")
-                    return error::HpmResult::Ok(true)
+                    return hpm_error::HpmResult::Ok(true)
                 end
 
                 s = state::push_snapshot(s, "pre-autoremove " + to_string(array_len(orphans)) + " packages")
                 let mut o: int = 0
                 while o < array_len(orphans) is
-                    let rr: error::HpmResult<state::State> = remove::remove_version(orphans[o].name, orphans[o].version, s)
+                    let rr: hpm_error::HpmResult<state::State> = remove::remove_version(orphans[o].name, orphans[o].version, s)
                     match rr is
-                        HpmResult::Err(e) => return error::HpmResult::Err(e)
+                        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
                         HpmResult::Ok(new_s) => is
                             s = new_s
                             writeln("  ✔ Removed " + colors::white(orphans[o].name) + "@" + orphans[o].version)
@@ -70,11 +69,11 @@ fn autoremove_inner() -> error::HpmResult<bool> is
             if removed_total == 0 is
                 writeln("✔ Nothing to remove — no orphaned packages found.")
             else is
-                let save_r: error::HpmResult<bool> = state::state_save(s)
-                if error::is_err(save_r) is return save_r end
+                let save_r: hpm_error::HpmResult<bool> = state::state_save(s)
+                if hpm_error::is_err(save_r) is return save_r end
                 writeln("\n✔ Removed " + to_string(removed_total) + " orphaned package(s).")
             end
-            return error::HpmResult::Ok(true)
+            return hpm_error::HpmResult::Ok(true)
         end
     end
 end
