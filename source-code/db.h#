@@ -1,6 +1,6 @@
 using: 2027
 
-mod error
+mod hpm_error
 mod state
 mod paths
 
@@ -90,7 +90,7 @@ end
 
 ;; ── load_state / save_state ─────────────────────────────────────────
 
-pub fn load_state() -> error::HpmResult<state::State> is
+pub fn load_state() -> hpm_error::HpmResult<state::State> is
     let conn: string = open_conn()
 
     let sql: string = "SELECT name || char(31) || version || char(31) || checksum || char(31) || " +
@@ -146,7 +146,7 @@ pub fn load_state() -> error::HpmResult<state::State> is
         s += 1
     end
 
-    return error::HpmResult::Ok(state::State { packages: packages, history: history })
+    return hpm_error::HpmResult::Ok(state::State { packages: packages, history: history })
 end
 
 fn collect_values(rows: [RelationRow], name: string, version: string) -> [string] is
@@ -167,7 +167,7 @@ fn parse_int_or0(s: string) -> int is
     return v?
 end
 
-pub fn save_state(s: state::State) -> error::HpmResult<bool> is
+pub fn save_state(s: state::State) -> hpm_error::HpmResult<bool> is
     let conn: string = open_conn()
 
     db::exec(conn, "DELETE FROM packages")
@@ -215,7 +215,7 @@ pub fn save_state(s: state::State) -> error::HpmResult<bool> is
         h += 1
     end
 
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
 ;; ── Serializacja snapshotu (patrz nagłówek pliku — nie jest to już JSON) ─
@@ -260,7 +260,7 @@ end
 
 ;; ── WrapperNames ─────────────────────────────────────────────────────
 
-pub fn load_wrapper_names() -> error::HpmResult<state::WrapperNames> is
+pub fn load_wrapper_names() -> hpm_error::HpmResult<state::WrapperNames> is
     let conn: string = open_conn()
     let rows: [any] = db::query(conn, "SELECT key || char(31) || wrapper_name AS line FROM wrapper_names")
     let mut wn: state::WrapperNames = state::wrapper_names_new()
@@ -276,10 +276,10 @@ pub fn load_wrapper_names() -> error::HpmResult<state::WrapperNames> is
         end
         i += 1
     end
-    return error::HpmResult::Ok(wn)
+    return hpm_error::HpmResult::Ok(wn)
 end
 
-pub fn save_wrapper_names(wn: state::WrapperNames) -> error::HpmResult<bool> is
+pub fn save_wrapper_names(wn: state::WrapperNames) -> hpm_error::HpmResult<bool> is
     let conn: string = open_conn()
     db::exec(conn, "DELETE FROM wrapper_names")
     let mut i: int = 0
@@ -288,5 +288,5 @@ pub fn save_wrapper_names(wn: state::WrapperNames) -> error::HpmResult<bool> is
             sql_escape(wn.keys[i]) + "', '" + sql_escape(wn.vals[i]) + "')")
         i += 1
     end
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
