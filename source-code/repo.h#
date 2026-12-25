@@ -6,6 +6,7 @@ mod utils
 mod entry_repo
 mod paths
 mod verbose
+mod versions
 
 get [std::fs] from [*]
 get [std::path] from [*]
@@ -222,7 +223,8 @@ fn download_entry(src: RepoSource) -> hpm_error::HpmResult<string> is
             src.file + ": a single-file entry needs [metadata] and [recipe]; " +
             "packages with contents/ or hooks/ must point to a directory or repository"))
     end
-    return hpm_error::HpmResult::Ok(content)
+    ;; pakiety z `manifest =>` dostają wersję i pliki z manifest.hk (suma #sha256= dotyczy oryginału)
+    return versions::expand(content)
 end
 
 ;; Plik -> jednoplikowe repo (biblioteka `git`, patrz `entry_repo.h#`), żeby
