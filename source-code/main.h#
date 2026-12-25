@@ -1,8 +1,8 @@
 using: 2027
 
+get [bit::colors] from [*]
 mod recipe
-mod colors
-mod error
+mod hpm_error
 mod manifest
 mod sandbox
 mod state
@@ -17,7 +17,6 @@ mod paths
 mod commands
 
 get [std::env] from [*]
-get [std::fmt] from [*]
 
 fn hpm_version() -> string is return "1.1.0" end
 
@@ -59,19 +58,19 @@ pub fn main() is
         return
     end
 
-    let result: error::HpmResult<bool> = dispatch(command, sub_args)
+    let result: hpm_error::HpmResult<bool> = dispatch(command, sub_args)
     match result is
         HpmResult::Ok(_) => is end
         HpmResult::Err(e) => is
-            let mut msg: string = error::message(e)
+            let mut msg: string = hpm_error::message(e)
             if msg == "" is
                 ;; Zabezpieczenie: nigdy nie wypisuj samego "✗" bez treści.
-                msg = "Unexpected error (" + error::code(e) + ")"
+                msg = "Unexpected error (" + hpm_error::code(e) + ")"
             end
             if is_permission_error(msg) is
                 print_sudo_hint()
             else is
-                writeln(fmt::red("✗") + " " + msg)
+                writeln(colors::red("✗") + " " + msg)
             end
             exit(1)
         end
@@ -83,13 +82,13 @@ fn arg_or(args: [string], idx: int, default_val: string) -> string is
     return default_val
 end
 
-fn usage_exit(msg: string) -> error::HpmResult<bool> is
-    writeln(fmt::red("✗") + " " + msg)
+fn usage_exit(msg: string) -> hpm_error::HpmResult<bool> is
+    writeln(colors::red("✗") + " " + msg)
     exit(1)
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
-fn dispatch(command: string, sub_args: [string]) -> error::HpmResult<bool> is
+fn dispatch(command: string, sub_args: [string]) -> hpm_error::HpmResult<bool> is
     if command == "refresh"    is return refresh::refresh() end
     if command == "install"    is return installer::install(sub_args) end
     if command == "remove"     is return remove::remove(arg_or(sub_args, 0, "")) end
@@ -114,7 +113,7 @@ fn dispatch(command: string, sub_args: [string]) -> error::HpmResult<bool> is
     if command == "outdated"   is return outdated::outdated() end
     if command == "deps"       is return deps::deps(arg_or(sub_args, 0, "")) end
     if command == "tags"       is return cmd_tags() end
-    if command == "diff"       is return diff::diff(sub_args) end
+    if command == "diff"       is return pkg_diff::diff(sub_args) end
     if command == "build"      is return build::build(sub_args) end
     if command == "clean"      is
         let all: bool = array_contains(sub_args, "--all")
@@ -136,21 +135,21 @@ fn dispatch(command: string, sub_args: [string]) -> error::HpmResult<bool> is
     if command == "unpin"      is return unpin::unpin(arg_or(sub_args, 0, "")) end
     if command == "__debug_hash" is
         let dir: string = arg_or(sub_args, 0, "")
-        let hr: error::HpmResult<string> = utils::compute_dir_hash(dir)
+        let hr: hpm_error::HpmResult<string> = utils::compute_dir_hash(dir)
         match hr is
-            HpmResult::Ok(h)  => is writeln(h) return error::HpmResult::Ok(true) end
-            HpmResult::Err(e) => return error::HpmResult::Err(e)
+            HpmResult::Ok(h)  => is writeln(h) return hpm_error::HpmResult::Ok(true) end
+            HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         end
     end
     if command == "__debug_gpg" is
         let data: string = arg_or(sub_args, 0, "")
         let sig: string = arg_or(sub_args, 1, "")
-        let vr: error::HpmResult<string> = verify::verify_gpg_signature(data, sig)
+        let vr: hpm_error::HpmResult<string> = verify::verify_gpg_signature(data, sig)
         match vr is
             HpmResult::Ok(signer) => writeln("OK: " + signer)
-            HpmResult::Err(e)     => writeln("FAIL: " + error::message(e))
+            HpmResult::Err(e)     => writeln("FAIL: " + hpm_error::message(e))
         end
-        return error::HpmResult::Ok(true)
+        return hpm_error::HpmResult::Ok(true)
     end
     if command == "doctor"     is return doctor::doctor() end
     if command == "repair"     is return repair::repair() end
@@ -161,10 +160,10 @@ fn dispatch(command: string, sub_args: [string]) -> error::HpmResult<bool> is
 
     ;; Krótki błąd + podpowiedź zamiast zalewania terminala całym helpem
     ;; (pełny help: `hpm --help` albo samo `hpm`).
-    writeln(fmt::red("✗") + " Unknown command: " + command)
+    writeln(colors::red("✗") + " Unknown command: " + command)
     writeln("  Run `hpm --help` to see the available commands.")
     exit(1)
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
 fn array_contains(arr: [string], target: string) -> bool is
@@ -187,11 +186,11 @@ end
 ;; nie wymaga roota. `sudo hpm ...` jest ZŁYM pomysłem (inny $HOME).
 fn print_sudo_hint() is
     writeln("")
-    writeln(fmt::bold(fmt::red("✗")) + " " + fmt::bold(fmt::red("Permission denied")))
+    writeln(colors::bold(colors::red("✗")) + " " + colors::bold(colors::red("Permission denied")))
     writeln("")
     writeln("  ℹ hpm no longer needs root — packages live under your own home directory:")
-    writeln("      " + fmt::dim(paths::store_path()))
-    writeln("      " + fmt::dim(paths::bin_dir()))
+    writeln("      " + colors::dim(paths::store_path()))
+    writeln("      " + colors::dim(paths::bin_dir()))
     writeln("")
     writeln("  → This usually means those directories (or their parent ~/.hackeros / ~/.local)")
     writeln("    are owned by someone else — often because they were created by root")
@@ -199,23 +198,23 @@ fn print_sudo_hint() is
     writeln("")
     writeln("  Fix ownership, then retry without sudo:")
     writeln("")
-    writeln("    " + fmt::bold(colors::white("sudo chown -R $USER: ~/.hackeros ~/.local/bin ~/.local/share")))
+    writeln("    " + colors::bold(colors::white("sudo chown -R $USER: ~/.hackeros ~/.local/bin ~/.local/share")))
     writeln("")
 end
 
 ;; ── hpm tags ─────────────────────────────────────────────────────────
 
-fn cmd_tags() -> error::HpmResult<bool> is
-    let rm_r: error::HpmResult<repo::RepoManager> = repo::repo_manager_load()
+fn cmd_tags() -> hpm_error::HpmResult<bool> is
+    let rm_r: hpm_error::HpmResult<repo::RepoManager> = repo::repo_manager_load()
     match rm_r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(rm) => is
             let tags: [string] = repo::all_tags(rm)
             if array_len(tags) == 0 is
                 writeln("→ No group tags found.")
-                writeln("  Tags are defined in each package's " + fmt::dim("info.hk") + " file.")
-                writeln("  Run " + fmt::dim("hpm refresh") + " to fetch metadata from all packages.")
-                return error::HpmResult::Ok(true)
+                writeln("  Tags are defined in each package's " + colors::dim("info.hk") + " file.")
+                writeln("  Run " + colors::dim("hpm refresh") + " to fetch metadata from all packages.")
+                return hpm_error::HpmResult::Ok(true)
             end
             writeln("Available group tags:\n")
             let mut i: int = 0
@@ -226,13 +225,13 @@ fn cmd_tags() -> error::HpmResult<bool> is
                 let preview_n: int = if count < 5 then count else 5
                 let preview: [string] = utils::array_slice(pkgs, 0, preview_n)
                 let suffix: string = if count > 5 then " +" + to_string(count - 5) + " more" else ""
-                writeln("  ◆ @" + tag + "   " + to_string(count) + " package(s): " + fmt::dim(preview.join(", ") + suffix))
+                writeln("  ◆ @" + tag + "   " + to_string(count) + " package(s): " + colors::dim(preview.join(", ") + suffix))
                 i += 1
             end
             writeln("")
-            writeln("  Install a tag group : " + fmt::dim("hpm install @<tag>"))
-            writeln("  Search by tag       : " + fmt::dim("hpm search @<tag>"))
-            return error::HpmResult::Ok(true)
+            writeln("  Install a tag group : " + colors::dim("hpm install @<tag>"))
+            writeln("  Search by tag       : " + colors::dim("hpm search @<tag>"))
+            return hpm_error::HpmResult::Ok(true)
         end
     end
 end
@@ -241,11 +240,11 @@ end
 
 fn print_help() is
     writeln("")
-    writeln(fmt::bold(fmt::red("Hacker Package Manager (hpm)")) + " " + fmt::red(hpm_version()))
+    writeln(colors::bold(colors::red("Hacker Package Manager (hpm)")) + " " + colors::red(hpm_version()))
     writeln("")
-    writeln(fmt::bold("Usage:") + "  hpm " + fmt::dim("<command>") + " [options]")
+    writeln(colors::bold("Usage:") + "  hpm " + colors::dim("<command>") + " [options]")
     writeln("")
-    writeln(fmt::bold("Package Commands:"))
+    writeln(colors::bold("Package Commands:"))
     writeln("  refresh                                Update index and pre-fetch metadata")
     writeln("  install <pkg>[@<ver>]...                Install packages (no root needed)")
     writeln("  install <pkg> --release                 Install from a GitHub Release .hpm instead of git clone")
@@ -258,7 +257,7 @@ fn print_help() is
     writeln("  switch <pkg> <ver>                      Switch active version")
     writeln("  rollback [<pkg>]                        Restore previous state")
     writeln("")
-    writeln(fmt::bold("Query Commands:"))
+    writeln(colors::bold("Query Commands:"))
     writeln("  search <query|@tag>                     Search packages")
     writeln("  info <package>                          Show package details")
     writeln("  list                                    List installed packages")
@@ -267,7 +266,7 @@ fn print_help() is
     writeln("  tags                                    List available group tags")
     writeln("  diff <pkg> <v1> [<v2>]                  Compare two package versions")
     writeln("")
-    writeln(fmt::bold("Maintenance Commands:"))
+    writeln(colors::bold("Maintenance Commands:"))
     writeln("  run <pkg> <bin> [args]                  Run binary (sandboxed)")
     writeln("  build [name]                            Package current directory into a .hpm archive")
     writeln("  build --output <path>                   Custom output path for the .hpm archive")
@@ -282,22 +281,22 @@ fn print_help() is
     writeln("  repair                                  Auto-fix issues found by doctor")
     writeln("  lock <subcmd>                            Manage hpm.lock (reproducible installs)")
     writeln("")
-    writeln(fmt::bold("Development Commands:"))
+    writeln(colors::bold("Development Commands:"))
     writeln("  create [<name>]                          Interactive package creation wizard")
     writeln("  dev <path>                                Test a local package dir (not in repo-list.json)")
     writeln("  dev <path> run <bin> [args]                ...and run one of its binaries, sandboxed")
     writeln("  dev sync [manifest] [dir] [--force]        Update repo/packages from HackerOS manifest.hk")
     writeln("")
-    writeln(fmt::bold("Options:"))
+    writeln(colors::bold("Options:"))
     writeln("  -h, --help                    Show this help")
     writeln("  -V, --version                 Show version")
     writeln("  -v, --verbose                 Print diagnostic detail (spawned commands, paths, ...); before or after the subcommand")
     writeln("")
-    writeln(fmt::bold("Group tags:"))
+    writeln(colors::bold("Group tags:"))
     writeln("  hpm install @development  →  install all @development packages")
     writeln("  hpm tags                  →  list all available tags")
     writeln("")
-    writeln(fmt::bold("Hooks (Wren only):"))
+    writeln(colors::bold("Hooks (Wren only):"))
     writeln("  Package hooks are Wren scripts placed in hooks/:")
     writeln("  pre-install.wren               runs before install (blocks on failure)")
     writeln("  post-install.wren              runs after install")
@@ -306,7 +305,7 @@ fn print_help() is
     writeln("  post-update.wren               runs after update")
     writeln("  Other languages (sh, Ruby, Python, Hacker Lang) are NOT supported, on purpose.")
     writeln("")
-    writeln(fmt::bold("Package format:"))
+    writeln(colors::bold("Package format:"))
     writeln("  info.hk          Manifest (name, version, bins, deps, sandbox, tags)")
     writeln("  build.toml       Build/download instructions (optional)")
     writeln("  contents/        Pre-built files")
