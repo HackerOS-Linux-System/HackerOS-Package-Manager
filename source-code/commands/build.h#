@@ -1,13 +1,12 @@
 using: 2027
 
-mod error
+get [bit::colors] from [*]
+mod hpm_error
 mod manifest
 mod utils
-mod colors
 mod hooks
 
 get [std::fs] from [*]
-get [std::fmt] from [*]
 get [std::env] from [*]
 get [std::time] from [*]
 get [std::crypto] from [*]
@@ -16,7 +15,7 @@ fn standard_lib_dirs() -> [string] is
     return ["/lib", "/lib64", "/lib32", "/usr/lib", "/usr/lib64", "/usr/lib32"]
 end
 
-pub fn build(args: [string]) -> error::HpmResult<bool> is
+pub fn build(args: [string]) -> hpm_error::HpmResult<bool> is
     let mut name: string = ""
     let mut output: string = ""
     let mut sign_key: string = ""
@@ -27,13 +26,13 @@ pub fn build(args: [string]) -> error::HpmResult<bool> is
         if a == "--output" || a == "-o" is
             i += 1
             if i >= array_len(args) is
-                return error::HpmResult::Err(error::HpmError::InvalidArg("--output requires a path argument"))
+                return hpm_error::HpmResult::Err(hpm_error::HpmError::InvalidArg("--output requires a path argument"))
             end
             output = args[i]
         elsif a == "--sign" is
             i += 1
             if i >= array_len(args) is
-                return error::HpmResult::Err(error::HpmError::InvalidArg("--sign requires a GPG key id / fingerprint argument"))
+                return hpm_error::HpmResult::Err(hpm_error::HpmError::InvalidArg("--sign requires a GPG key id / fingerprint argument"))
             end
             sign_key = args[i]
         elsif name == "" && !string_starts_with(a, "-") is
@@ -47,47 +46,47 @@ pub fn build(args: [string]) -> error::HpmResult<bool> is
     writeln("→ Building hpm package...\n")
 
     if !fs::exists("info.hk") is
-        return error::HpmResult::Err(error::HpmError::Manifest(
-            "info.hk not found in current directory.\n  Run " + fmt::dim("hpm create") + " to create a new package from scratch."))
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Manifest(
+            "info.hk not found in current directory.\n  Run " + colors::dim("hpm create") + " to create a new package from scratch."))
     end
 
-    writeln(pad(fmt::bold("Validating info.hk:"), 40) + "(checking...)")
-    let mr: error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(".")
+    writeln(pad(colors::bold("Validating info.hk:"), 40) + "(checking...)")
+    let mr: hpm_error::HpmResult<manifest::Manifest> = manifest::Manifest::load_from_path(".")
     let mut m: manifest::Manifest = manifest::default_manifest("")
     match mr is
-        HpmResult::Err(e) => return error::HpmResult::Err(error::HpmError::Manifest("info.hk validation failed: " + error::message(e)))
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(hpm_error::HpmError::Manifest("info.hk validation failed: " + hpm_error::message(e)))
         HpmResult::Ok(loaded) => m = loaded
     end
-    writeln(pad(fmt::bold("Validating info.hk:"), 40) + fmt::red("OK"))
+    writeln(pad(colors::bold("Validating info.hk:"), 40) + colors::red("OK"))
 
-    let validate_r: error::HpmResult<bool> = validate_manifest(m)
-    if error::is_err(validate_r) is return validate_r end
+    let validate_r: hpm_error::HpmResult<bool> = validate_manifest(m)
+    if hpm_error::is_err(validate_r) is return validate_r end
 
-    writeln(pad(fmt::bold("Package structure:"), 40) + "(checking...)")
+    writeln(pad(colors::bold("Package structure:"), 40) + "(checking...)")
     let has_contents: bool = fs::exists("contents")
     let has_build_toml: bool = fs::exists("build.toml")
     if !has_contents && !has_build_toml is
-        return error::HpmResult::Err(error::HpmError::Manifest(
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Manifest(
             "Package needs either contents/ directory or build.toml\n" +
             "  contents/ — pre-built binary files\n  build.toml — instructions to download or build from source"))
     end
-    writeln(pad(fmt::bold("Package structure:"), 40) + fmt::red("OK"))
+    writeln(pad(colors::bold("Package structure:"), 40) + colors::red("OK"))
 
     ;; Hooki: tylko Wren, ze sprawdzeniem składni tym samym parserem co przy instalacji.
     if fs::exists("hooks") is
-        writeln(pad(fmt::bold("Hooks (Wren only):"), 40) + "(checking...)")
+        writeln(pad(colors::bold("Hooks (Wren only):"), 40) + "(checking...)")
         let hook_msgs: [string] = hooks::validate_hooks(".")
         let mut hmi: int = 0
         while hmi < array_len(hook_msgs) is writeln("  " + hook_msgs[hmi]) hmi += 1 end
         if hooks::has_errors(hook_msgs) is
-            return error::HpmResult::Err(error::HpmError::Manifest(
+            return hpm_error::HpmResult::Err(hpm_error::HpmError::Manifest(
                 "hooks/ is invalid — HPM hooks are Wren-only (hooks/<name>.wren) and must parse."))
         end
-        writeln(pad(fmt::bold("Hooks (Wren only):"), 40) + fmt::red("OK"))
+        writeln(pad(colors::bold("Hooks (Wren only):"), 40) + colors::red("OK"))
     end
 
     if has_contents is
-        writeln(pad(fmt::bold("Binary executability:"), 40) + "(checking...)")
+        writeln(pad(colors::bold("Binary executability:"), 40) + "(checking...)")
         let mut not_exec: [string] = []
         let mut bi: int = 0
         while bi < array_len(m.bins) is
@@ -97,7 +96,7 @@ pub fn build(args: [string]) -> error::HpmResult<bool> is
             while ci < array_len(candidates) is
                 let p: string = candidates[ci]
                 if fs::exists(p) is
-                    let exec_check: error::HpmResult<int> = utils::run_command("test", ["-x", p])
+                    let exec_check: hpm_error::HpmResult<int> = utils::run_command("test", ["-x", p])
                     match exec_check is
                         HpmResult::Ok(code) => is if code != 0 is not_exec = array_push(not_exec, p) end end
                         HpmResult::Err(_)   => is end
@@ -109,9 +108,9 @@ pub fn build(args: [string]) -> error::HpmResult<bool> is
             bi += 1
         end
         if array_len(not_exec) == 0 is
-            writeln(pad(fmt::bold("Binary executability:"), 40) + fmt::red("OK"))
+            writeln(pad(colors::bold("Binary executability:"), 40) + colors::red("OK"))
         else is
-            writeln(pad(fmt::bold("Binary executability:"), 40) + "WARNING")
+            writeln(pad(colors::bold("Binary executability:"), 40) + "WARNING")
             let mut ni: int = 0
             while ni < array_len(not_exec) is
                 writeln("    ⚠ " + not_exec[ni] + " is not executable")
@@ -121,7 +120,7 @@ pub fn build(args: [string]) -> error::HpmResult<bool> is
         end
     end
 
-    writeln(pad(fmt::bold("Portability (shared libs):"), 40) + "(checking...)")
+    writeln(pad(colors::bold("Portability (shared libs):"), 40) + "(checking...)")
     let mut portability_warnings: [string] = []
     let mut pbi: int = 0
     while pbi < array_len(m.bins) is
@@ -139,9 +138,9 @@ pub fn build(args: [string]) -> error::HpmResult<bool> is
         pbi += 1
     end
     if array_len(portability_warnings) == 0 is
-        writeln(pad(fmt::bold("Portability (shared libs):"), 40) + fmt::red("OK"))
+        writeln(pad(colors::bold("Portability (shared libs):"), 40) + colors::red("OK"))
     else is
-        writeln(pad(fmt::bold("Portability (shared libs):"), 40) + "WARNING")
+        writeln(pad(colors::bold("Portability (shared libs):"), 40) + "WARNING")
         let mut wi: int = 0
         while wi < array_len(portability_warnings) is
             writeln("    ⚠ " + portability_warnings[wi])
@@ -154,7 +153,7 @@ pub fn build(args: [string]) -> error::HpmResult<bool> is
     end
 
     if array_len(m.tags) > 0 is
-        writeln(pad(fmt::bold("Group tags:"), 40) + "(checking...)")
+        writeln(pad(colors::bold("Group tags:"), 40) + "(checking...)")
         let mut valid: bool = true
         let mut ti: int = 0
         while ti < array_len(m.tags) is
@@ -165,26 +164,26 @@ pub fn build(args: [string]) -> error::HpmResult<bool> is
             let mut labeled: [string] = []
             let mut li: int = 0
             while li < array_len(m.tags) is labeled = array_push(labeled, "@" + m.tags[li]) li += 1 end
-            writeln(pad(fmt::bold("Group tags:"), 40) + fmt::red("OK") + " [" + fmt::dim(labeled.join(", ")) + "]")
+            writeln(pad(colors::bold("Group tags:"), 40) + colors::red("OK") + " [" + colors::dim(labeled.join(", ")) + "]")
         else is
-            writeln(pad(fmt::bold("Group tags:"), 40) + "WARNING")
+            writeln(pad(colors::bold("Group tags:"), 40) + "WARNING")
             writeln("    Tags should only contain letters, digits, hyphens and underscores.")
         end
     end
 
-    writeln(pad(fmt::bold("Git tag consistency:"), 40) + "(checking...)")
+    writeln(pad(colors::bold("Git tag consistency:"), 40) + "(checking...)")
     let git_tag: string = get_latest_git_tag()
     if git_tag != "" is
         let tag_ver: string = if string_starts_with(git_tag, "v") then string_slice(git_tag, 1, string_len(git_tag)) else git_tag
         if tag_ver == m.version is
-            writeln(pad(fmt::bold("Git tag consistency:"), 40) + fmt::red("OK") + " [" + fmt::dim(git_tag) + "]")
+            writeln(pad(colors::bold("Git tag consistency:"), 40) + colors::red("OK") + " [" + colors::dim(git_tag) + "]")
         else is
-            writeln(pad(fmt::bold("Git tag consistency:"), 40) + "WARNING")
-            writeln("    Latest git tag: " + fmt::dim(git_tag) + " but info.hk version: " + colors::white(m.version))
+            writeln(pad(colors::bold("Git tag consistency:"), 40) + "WARNING")
+            writeln("    Latest git tag: " + colors::dim(git_tag) + " but info.hk version: " + colors::white(m.version))
             writeln("    Create tag: " + colors::white("git tag v" + m.version))
         end
     else is
-        writeln(pad(fmt::bold("Git tag consistency:"), 40) + "NO TAGS")
+        writeln(pad(colors::bold("Git tag consistency:"), 40) + "NO TAGS")
         writeln("    Create a release tag: " + colors::white("git tag v" + m.version))
     end
 
@@ -193,14 +192,14 @@ pub fn build(args: [string]) -> error::HpmResult<bool> is
     let mut out_path: string = output
     if out_path == "" is out_path = pkg_name + ".hpm" end
 
-    writeln(pad(fmt::bold("Architecture check:"), 40) + "(checking...)")
+    writeln(pad(colors::bold("Architecture check:"), 40) + "(checking...)")
     let current_arch: string = os_arch()
     let mut declared_arch: string = manifest::osm_get(m.system_specs, "arch")
     if declared_arch == "" is declared_arch = "any" end
     if declared_arch == "any" || declared_arch == current_arch is
-        writeln(pad(fmt::bold("Architecture check:"), 40) + fmt::red("OK") + " [" + fmt::dim(declared_arch) + "]")
+        writeln(pad(colors::bold("Architecture check:"), 40) + colors::red("OK") + " [" + colors::dim(declared_arch) + "]")
     else is
-        writeln(pad(fmt::bold("Architecture check:"), 40) + "MISMATCH")
+        writeln(pad(colors::bold("Architecture check:"), 40) + "MISMATCH")
         writeln("    Package declares arch=" + declared_arch + " but building on " + current_arch)
     end
 
@@ -209,9 +208,9 @@ pub fn build(args: [string]) -> error::HpmResult<bool> is
     let have_zstd: bool = utils::command_exists("zstd")
     let compress_flag: string = if have_zstd then "-I zstd" else "-z"
     let compress_label: string = if have_zstd then "zstd" else "gzip — zstd not found in PATH"
-    writeln(pad(fmt::bold("Packaging → " + out_path + " (" + compress_label + "):"), 40) + "(packing...)")
+    writeln(pad(colors::bold("Packaging → " + out_path + " (" + compress_label + "):"), 40) + "(packing...)")
     if !have_zstd is
-        writeln("    ℹ Install zstd for smaller archives (optional): " + fmt::dim("apt install zstd"))
+        writeln("    ℹ Install zstd for smaller archives (optional): " + colors::dim("apt install zstd"))
     end
 
     let tar_cmd: string = "tar " + compress_flag +
@@ -220,76 +219,76 @@ pub fn build(args: [string]) -> error::HpmResult<bool> is
         " --exclude=.git --exclude=.github --exclude=target --exclude=_build" +
         " --exclude=*.o --exclude=*.d --exclude=*.tmp --exclude=.staging-*" +
         " -cf " + shq(out_path) + " ."
-    let tar_r: error::HpmResult<int> = utils::run_command("sh", ["-c", tar_cmd])
+    let tar_r: hpm_error::HpmResult<int> = utils::run_command("sh", ["-c", tar_cmd])
     let mut tar_ok: bool = false
     match tar_r is
         HpmResult::Ok(code) => tar_ok = code == 0
         HpmResult::Err(_)   => tar_ok = false
     end
     if tar_ok is
-        writeln(pad(fmt::bold("Packaging:"), 40) + fmt::red("OK"))
+        writeln(pad(colors::bold("Packaging:"), 40) + colors::red("OK"))
     else is
-        return error::HpmResult::Err(error::HpmError::Io("tar packaging failed (tried " + (if have_zstd then "zstd" else "gzip") + ")"))
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Io("tar packaging failed (tried " + (if have_zstd then "zstd" else "gzip") + ")"))
     end
 
     if fs::exists(out_path) is
         let size: int = fs::size(out_path)
         let human: string = human_size(size)
-        writeln(pad(fmt::bold("Archive size:"), 40) + fmt::red(human))
+        writeln(pad(colors::bold("Archive size:"), 40) + colors::red(human))
     end
 
-    writeln(pad(fmt::bold("SHA-256 checksum:"), 40) + "(hashing...)")
-    let checksum_r: error::HpmResult<string> = utils::compute_file_hash(out_path)
+    writeln(pad(colors::bold("SHA-256 checksum:"), 40) + "(hashing...)")
+    let checksum_r: hpm_error::HpmResult<string> = utils::compute_file_hash(out_path)
     let mut checksum: string = ""
     match checksum_r is
         HpmResult::Ok(c) => checksum = c
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
     end
     let checksum_path: string = out_path + ".sha256"
     fs::write(checksum_path, checksum + "  " + out_path + "\n")
-    writeln(pad(fmt::bold("SHA-256 checksum:"), 40) + fmt::red("OK"))
-    writeln(pad("", 40) + fmt::dim(checksum_path))
+    writeln(pad(colors::bold("SHA-256 checksum:"), 40) + colors::red("OK"))
+    writeln(pad("", 40) + colors::dim(checksum_path))
 
     let mut sig_path: string = ""
     if sign_key != "" is
-        writeln(pad(fmt::bold("GPG signature (" + sign_key + "):"), 40) + "(signing...)")
-        let sig_r: error::HpmResult<string> = sign_gpg_detached(out_path, sign_key)
+        writeln(pad(colors::bold("GPG signature (" + sign_key + "):"), 40) + "(signing...)")
+        let sig_r: hpm_error::HpmResult<string> = sign_gpg_detached(out_path, sign_key)
         match sig_r is
             HpmResult::Ok(path) => is
-                writeln(pad(fmt::bold("GPG signature:"), 40) + fmt::red("OK"))
-                writeln(pad("", 40) + fmt::dim(path))
+                writeln(pad(colors::bold("GPG signature:"), 40) + colors::red("OK"))
+                writeln(pad("", 40) + colors::dim(path))
                 sig_path = path
             end
             HpmResult::Err(e) => is
-                writeln(pad(fmt::bold("GPG signature:"), 40) + "FAILED")
-                writeln("    ⚠ " + error::message(e))
+                writeln(pad(colors::bold("GPG signature:"), 40) + "FAILED")
+                writeln("    ⚠ " + hpm_error::message(e))
                 writeln("    Package built successfully, but unsigned — continuing.")
             end
         end
     end
 
     writeln("")
-    writeln(fmt::red("✔") + " Package built: " + colors::white(out_path))
+    writeln(colors::red("✔") + " Package built: " + colors::white(out_path))
     writeln("")
-    writeln(fmt::bold("Package summary:"))
+    writeln(colors::bold("Package summary:"))
     writeln("  name    = " + colors::white(m.name))
-    writeln("  version = " + fmt::red(m.version))
-    writeln("  author  = " + fmt::dim(m.authors))
-    writeln("  license = " + fmt::dim(m.license))
-    if array_len(m.bins) > 0 is writeln("  bins    = " + fmt::dim(m.bins.join(", "))) end
+    writeln("  version = " + colors::red(m.version))
+    writeln("  author  = " + colors::dim(m.authors))
+    writeln("  license = " + colors::dim(m.license))
+    if array_len(m.bins) > 0 is writeln("  bins    = " + colors::dim(m.bins.join(", "))) end
     if array_len(m.tags) > 0 is
         let mut labeled2: [string] = []
         let mut li2: int = 0
         while li2 < array_len(m.tags) is labeled2 = array_push(labeled2, "@" + m.tags[li2]) li2 += 1 end
-        writeln("  tags    = " + fmt::dim(labeled2.join(", ")))
+        writeln("  tags    = " + colors::dim(labeled2.join(", ")))
     end
     writeln("")
-    writeln(fmt::bold("Next steps:"))
+    writeln(colors::bold("Next steps:"))
     writeln("  1. " + colors::white("git tag v" + m.version + " && git push origin main --tags"))
     writeln("  2. Create a GitHub Release for tag " + colors::white("v" + m.version) + " and attach:")
-    writeln("       " + fmt::dim(out_path))
-    writeln("       " + fmt::dim(checksum_path))
-    if sig_path != "" is writeln("       " + fmt::dim(sig_path)) end
+    writeln("       " + colors::dim(out_path))
+    writeln("       " + colors::dim(checksum_path))
+    if sig_path != "" is writeln("       " + colors::dim(sig_path)) end
     writeln("     Then anyone can run:")
     writeln("       " + colors::white("hpm install " + m.name + " --release"))
     writeln("     to fetch this exact .hpm from your Releases instead of cloning the repo.")
@@ -298,7 +297,7 @@ pub fn build(args: [string]) -> error::HpmResult<bool> is
     writeln("     just the git repo URL; hpm figures out whether to use git or a release .hpm).")
     writeln("")
 
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
 fn pad(s: string, width: int) -> string is
@@ -348,7 +347,7 @@ end
 
 ;; ── Walidacja manifestu ─────────────────────────────────────────────
 
-fn validate_manifest(m: manifest::Manifest) -> error::HpmResult<bool> is
+fn validate_manifest(m: manifest::Manifest) -> hpm_error::HpmResult<bool> is
     let mut errors: [string] = []
     let mut warnings: [string] = []
 
@@ -393,10 +392,10 @@ fn validate_manifest(m: manifest::Manifest) -> error::HpmResult<bool> is
     if array_len(errors) > 0 is
         writeln("")
         let mut ei: int = 0
-        while ei < array_len(errors) is writeln("  " + fmt::red("✗") + " " + errors[ei]) ei += 1 end
-        return error::HpmResult::Err(error::HpmError::Manifest("info.hk validation failed with " + to_string(array_len(errors)) + " error(s)"))
+        while ei < array_len(errors) is writeln("  " + colors::red("✗") + " " + errors[ei]) ei += 1 end
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Manifest("info.hk validation failed with " + to_string(array_len(errors)) + " error(s)"))
     end
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
 fn contains_str(arr: [string], target: string) -> bool is
@@ -478,18 +477,18 @@ fn get_latest_git_tag() -> string is
     return tag
 end
 
-fn sign_gpg_detached(archive: string, key_id: string) -> error::HpmResult<string> is
+fn sign_gpg_detached(archive: string, key_id: string) -> hpm_error::HpmResult<string> is
     let sig_path: string = archive + ".sig"
     if fs::exists(sig_path) is fs::remove(sig_path) end
     let cmd: string = "gpg --batch --yes --local-user " + shq(key_id) + " --detach-sign --output " + shq(sig_path) + " " + shq(archive)
-    let r: error::HpmResult<int> = utils::run_command("sh", ["-c", cmd])
+    let r: hpm_error::HpmResult<int> = utils::run_command("sh", ["-c", cmd])
     match r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(code) => is
             if code != 0 || !fs::exists(sig_path) is
-                return error::HpmResult::Err(error::HpmError::Sandbox("GPG signing failed (secret key '" + key_id + "' not found or gpg error)"))
+                return hpm_error::HpmResult::Err(hpm_error::HpmError::Sandbox("GPG signing failed (secret key '" + key_id + "' not found or gpg error)"))
             end
-            return error::HpmResult::Ok(sig_path)
+            return hpm_error::HpmResult::Ok(sig_path)
         end
     end
 end
