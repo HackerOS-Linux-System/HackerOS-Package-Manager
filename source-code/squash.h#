@@ -1,6 +1,6 @@
 using: 2027
 
-mod error
+mod hpm_error
 mod utils
 mod native
 
@@ -58,18 +58,18 @@ end
 ;; Kompresuje `pkg_version_dir` do siostrzanego pliku squashfs, po czym
 ;; opróżnia oryginalny katalog (zostaje jako czysty punkt montowania).
 ;; Best-effort: błąd zapisu obrazu nigdy nie blokuje instalacji.
-pub fn compress_after_install(pkg_version_dir: string) -> error::HpmResult<bool> is
+pub fn compress_after_install(pkg_version_dir: string) -> hpm_error::HpmResult<bool> is
     let sidecar: string = squashfs_sidecar(pkg_version_dir)
-    if sidecar == "" is return error::HpmResult::Ok(false) end
+    if sidecar == "" is return hpm_error::HpmResult::Ok(false) end
 
     let tmp_sidecar: string = sidecar + ".building"
     if fs::exists(tmp_sidecar) is fs::remove(tmp_sidecar) end
 
-    let r: error::HpmResult<bool> = native::squash_pack(pkg_version_dir, tmp_sidecar, pick_compressor(), pick_level())
+    let r: hpm_error::HpmResult<bool> = native::squash_pack(pkg_version_dir, tmp_sidecar, pick_compressor(), pick_level())
     match r is
         HpmResult::Err(e) => is
             if fs::exists(tmp_sidecar) is fs::remove(tmp_sidecar) end
-            return error::HpmResult::Ok(false) ;; best-effort — pakiet zostaje nieskompresowany
+            return hpm_error::HpmResult::Ok(false) ;; best-effort — pakiet zostaje nieskompresowany
         end
         HpmResult::Ok(_) => is end
     end
@@ -77,7 +77,7 @@ pub fn compress_after_install(pkg_version_dir: string) -> error::HpmResult<bool>
     ;; Zanim podmienimy katalog — upewnij się, że obraz da się odczytać.
     if !native::squash_probe(tmp_sidecar) is
         fs::remove(tmp_sidecar)
-        return error::HpmResult::Ok(false)
+        return hpm_error::HpmResult::Ok(false)
     end
 
     fs::rename(tmp_sidecar, sidecar)
@@ -90,7 +90,7 @@ pub fn compress_after_install(pkg_version_dir: string) -> error::HpmResult<bool>
     utils::mkdir_all(pkg_version_dir)
     fs::rmdir_all(tmp_old)
 
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
 fn dir_is_empty(dir: string) -> bool is
@@ -101,34 +101,34 @@ end
 ;; Upewnia się, że `pkg_version_dir` jest dostępny, jeśli ma odpowiadający plik
 ;; `.squashfs`: zamontowany (FUSE) albo — gdy FUSE niedostępny — rozpakowany.
 ;; Idempotentne i tanie do wołania za każdym razem przed dostępem do pakietu.
-pub fn ensure_mounted(pkg_version_dir: string) -> error::HpmResult<bool> is
+pub fn ensure_mounted(pkg_version_dir: string) -> hpm_error::HpmResult<bool> is
     let sidecar: string = squashfs_sidecar(pkg_version_dir)
-    if sidecar == "" || !fs::exists(sidecar) is return error::HpmResult::Ok(true) end
-    if is_mount_point(pkg_version_dir) is return error::HpmResult::Ok(true) end
+    if sidecar == "" || !fs::exists(sidecar) is return hpm_error::HpmResult::Ok(true) end
+    if is_mount_point(pkg_version_dir) is return hpm_error::HpmResult::Ok(true) end
 
     ;; Już rozpakowany awaryjnie?
     let marker: string = extracted_marker(pkg_version_dir)
     if marker != "" && fs::exists(marker) && !dir_is_empty(pkg_version_dir) is
-        return error::HpmResult::Ok(true)
+        return hpm_error::HpmResult::Ok(true)
     end
 
     utils::mkdir_all(pkg_version_dir)
-    let mr: error::HpmResult<bool> = native::squash_mount(sidecar, pkg_version_dir, pidfile_for(pkg_version_dir))
+    let mr: hpm_error::HpmResult<bool> = native::squash_mount(sidecar, pkg_version_dir, pidfile_for(pkg_version_dir))
     match mr is
-        HpmResult::Ok(_) => return error::HpmResult::Ok(true)
+        HpmResult::Ok(_) => return hpm_error::HpmResult::Ok(true)
         HpmResult::Err(mount_err) => is
             ;; Fallback bez FUSE: rozpakuj obraz do katalogu wersji.
-            let xr: error::HpmResult<bool> = native::squash_extract(sidecar, pkg_version_dir)
+            let xr: hpm_error::HpmResult<bool> = native::squash_extract(sidecar, pkg_version_dir)
             match xr is
                 HpmResult::Ok(_) => is
                     if marker != "" is fs::write(marker, "extracted\n") end
-                    return error::HpmResult::Ok(true)
+                    return hpm_error::HpmResult::Ok(true)
                 end
                 HpmResult::Err(extract_err) => is
-                    return error::HpmResult::Err(error::HpmError::Io(
+                    return hpm_error::HpmResult::Err(hpm_error::HpmError::Io(
                         "Cannot make compressed package available at " + pkg_version_dir + ".\n" +
-                        "  FUSE mount failed: " + error::message(mount_err) + "\n" +
-                        "  Extraction failed: " + error::message(extract_err)))
+                        "  FUSE mount failed: " + hpm_error::message(mount_err) + "\n" +
+                        "  Extraction failed: " + hpm_error::message(extract_err)))
                 end
             end
         end
@@ -138,7 +138,7 @@ end
 ;; Odmontowuje (jeśli zamontowany) albo czyści awaryjnie rozpakowaną kopię —
 ;; wołane przed usunięciem wersji ze store, żeby nie zostawić osieroconego
 ;; uchwytu FUSE ani śmieci.
-pub fn unmount(pkg_version_dir: string) -> error::HpmResult<bool> is
+pub fn unmount(pkg_version_dir: string) -> hpm_error::HpmResult<bool> is
     if is_mount_point(pkg_version_dir) is
         native::squash_unmount(pkg_version_dir, pidfile_for(pkg_version_dir))
     end
@@ -150,12 +150,12 @@ pub fn unmount(pkg_version_dir: string) -> error::HpmResult<bool> is
         end
         fs::remove(marker)
     end
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
 ;; Kasuje sam plik `.squashfs` (jeśli istnieje) wraz z pidfile i znacznikiem —
 ;; wołane RAZEM z usunięciem katalogu wersji, inaczej zostałby osierocony.
-pub fn remove_sidecar(pkg_version_dir: string) -> error::HpmResult<bool> is
+pub fn remove_sidecar(pkg_version_dir: string) -> hpm_error::HpmResult<bool> is
     let sidecar: string = squashfs_sidecar(pkg_version_dir)
     if sidecar != "" && fs::exists(sidecar) is
         fs::remove(sidecar)
@@ -164,7 +164,7 @@ pub fn remove_sidecar(pkg_version_dir: string) -> error::HpmResult<bool> is
     if fs::exists(pf) is fs::remove(pf) end
     let marker: string = extracted_marker(pkg_version_dir)
     if marker != "" && fs::exists(marker) is fs::remove(marker) end
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
 ;; Czy ten katalog pakietu jest skompresowany (ma plik `.squashfs` siostrzany)
