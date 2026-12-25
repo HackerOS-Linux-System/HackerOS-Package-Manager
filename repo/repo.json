@@ -21,6 +21,7 @@
     "blue-environment": "https://github.com/HackerOS-Linux-System/Blue-Environment/blob/main/packaging/hackeros/info.hk",
     "HWDE": "https://github.com/HackerOS-Linux-System/HWDE/blob/main/data/scripts/info.hk",
     "hydra-look-and-feel": "https://github.com/HackerOS-Linux-System/HackerOS/blob/main/packages/hydra-look-and-feel/info.hk",
-    "bytes": "https://github.com/HackerOS-Linux-System/bytes/blob/main/packaging/HackerOS/info.hk"
+    "bytes": "https://github.com/HackerOS-Linux-System/bytes/blob/main/packaging/HackerOS/info.hk",
+    "HackerScript": "https://github.com/HackerOS-Linux-System/HackerScript/blob/main/scripts/HackerOS/info.hk"
   }
 }
