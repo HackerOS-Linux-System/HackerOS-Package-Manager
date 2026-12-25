@@ -1,30 +1,29 @@
 using: 2027
 
-mod colors
-mod error
+get [bit::colors] from [*]
+mod hpm_error
 mod repo
 mod utils
 mod verbose
 
-get [std::fmt] from [*]
 get [std::io] from [*]
 
 fn page_size() -> int is return 20 end
 
-pub fn search(query: string) -> error::HpmResult<bool> is
+pub fn search(query: string) -> hpm_error::HpmResult<bool> is
     if query == "" is
-        writeln(fmt::red("✗") + " Usage: hpm search <query|@tag>")
-        writeln("  " + fmt::dim("hpm search @development") + "  search by tag group")
-        writeln("  " + fmt::dim("hpm search editor") + "  search by name/description")
+        writeln(colors::red("✗") + " Usage: hpm search <query|@tag>")
+        writeln("  " + colors::dim("hpm search @development") + "  search by tag group")
+        writeln("  " + colors::dim("hpm search editor") + "  search by name/description")
         exit(1)
     end
 
     let is_tag: bool = string_starts_with(query, "@")
 
     writeln("Loading package index...")
-    let rm_r: error::HpmResult<repo::RepoManager> = repo::repo_manager_load()
+    let rm_r: hpm_error::HpmResult<repo::RepoManager> = repo::repo_manager_load()
     match rm_r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(rm) => is
             verbose::vlog("search: index loaded, got RepoManager")
             verbose::vlog("search: rm handle = " + to_string(rm))
@@ -42,10 +41,10 @@ pub fn search(query: string) -> error::HpmResult<bool> is
             verbose::vlog("search: search_lightweight returned " + to_string(array_len(results)) + " result(s)")
 
             if array_len(results) == 0 is
-                writeln(fmt::red("✗") + " No results for '" + colors::white(query) + "'.")
-                writeln("  Try a different keyword or run " + fmt::dim("hpm refresh") + " to refresh.")
-                writeln("  Search by tag: " + fmt::dim("hpm search @<tag>"))
-                return error::HpmResult::Ok(true)
+                writeln(colors::red("✗") + " No results for '" + colors::white(query) + "'.")
+                writeln("  Try a different keyword or run " + colors::dim("hpm refresh") + " to refresh.")
+                writeln("  Search by tag: " + colors::dim("hpm search @<tag>"))
+                return hpm_error::HpmResult::Ok(true)
             end
 
             let total: int = array_len(results)
@@ -58,7 +57,7 @@ pub fn search(query: string) -> error::HpmResult<bool> is
                 paginate_results(results, total)
                 print_hints()
             end
-            return error::HpmResult::Ok(true)
+            return hpm_error::HpmResult::Ok(true)
         end
     end
 end
@@ -73,18 +72,18 @@ fn paginate_results(results: [repo::PackageMeta], total: int) is
         let end_raw: int = start + page_size()
         let end_idx: int = if end_raw < total then end_raw else total
 
-        writeln(fmt::dim("Page " + to_string(page + 1) + "/" + to_string(total_pages) + " (" + to_string(start + 1) + "-" + to_string(end_idx) + " of " + to_string(total) + ")"))
+        writeln(colors::dim("Page " + to_string(page + 1) + "/" + to_string(total_pages) + " (" + to_string(start + 1) + "-" + to_string(end_idx) + " of " + to_string(total) + ")"))
         writeln("")
         print_results_table(results, start, end_idx)
         writeln("")
-        writeln("  " + fmt::bold("Page " + to_string(page + 1) + "/" + to_string(total_pages)))
+        writeln("  " + colors::bold("Page " + to_string(page + 1) + "/" + to_string(total_pages)))
 
         let mut prompt: string = ""
         if page + 1 < total_pages is prompt = prompt + " [n]ext" end
         if page > 0 is prompt = prompt + " [p]rev" end
         prompt = prompt + " [q]uit"
 
-        let input: string = io::read_line("  " + fmt::dim(prompt) + ": ")
+        let input: string = io::read_line("  " + colors::dim(prompt) + ": ")
         let cmd: string = string_lower(string_trim(input))
 
         if cmd == "n" || cmd == "next" || cmd == "" is
@@ -113,12 +112,12 @@ fn paginate_results(results: [repo::PackageMeta], total: int) is
     end
 end
 
-fn search_by_tag(query: string, rm: repo::RepoManager) -> error::HpmResult<bool> is
+fn search_by_tag(query: string, rm: repo::RepoManager) -> hpm_error::HpmResult<bool> is
     let tag: string = string_slice(query, 1, string_len(query))
     let pkgs: [string] = repo::packages_for_tag(rm, tag)
 
     if array_len(pkgs) == 0 is
-        writeln(fmt::red("✗") + " No packages found for tag '" + colors::white(query) + "'.")
+        writeln(colors::red("✗") + " No packages found for tag '" + colors::white(query) + "'.")
         let all: [string] = repo::all_tags(rm)
         if array_len(all) > 0 is
             let mut labels: [string] = []
@@ -129,8 +128,8 @@ fn search_by_tag(query: string, rm: repo::RepoManager) -> error::HpmResult<bool>
             end
             writeln("  Available tags: " + labels.join("  "))
         end
-        writeln("  List all tags: " + fmt::dim("hpm tags"))
-        return error::HpmResult::Ok(true)
+        writeln("  List all tags: " + colors::dim("hpm tags"))
+        return hpm_error::HpmResult::Ok(true)
     end
 
     let total: int = array_len(pkgs)
@@ -149,11 +148,11 @@ fn search_by_tag(query: string, rm: repo::RepoManager) -> error::HpmResult<bool>
         let page_pkgs: [string] = utils::array_slice(pkgs, start, end_idx)
 
         if total_pages > 1 is
-            writeln(fmt::dim("Page " + to_string(page + 1) + "/" + to_string(total_pages)))
+            writeln(colors::dim("Page " + to_string(page + 1) + "/" + to_string(total_pages)))
             writeln("")
         end
 
-        writeln("  " + pad(fmt::bold(colors::white("Package")), 22) + " " + pad(fmt::bold(colors::white("Version")), 12) + " " + fmt::bold(colors::white("Description")))
+        writeln("  " + pad(colors::bold(colors::white("Package")), 22) + " " + pad(colors::bold(colors::white("Version")), 12) + " " + colors::bold(colors::white("Description")))
         writeln("  " + repeat("─", 72))
 
         let mut i: int = 0
@@ -174,7 +173,7 @@ fn search_by_tag(query: string, rm: repo::RepoManager) -> error::HpmResult<bool>
                 end
                 tags_str = labeled.join(" ")
             end
-            writeln("  " + pad(colors::magenta(pkg_name), 22) + " " + pad(fmt::red(version), 12) + " " + desc + " " + fmt::dim(tags_str))
+            writeln("  " + pad(colors::magenta(pkg_name), 22) + " " + pad(colors::red(version), 12) + " " + desc + " " + colors::dim(tags_str))
             i += 1
         end
 
@@ -186,7 +185,7 @@ fn search_by_tag(query: string, rm: repo::RepoManager) -> error::HpmResult<bool>
             if page + 1 < total_pages is prompt = prompt + " [n]ext" end
             if page > 0 is prompt = prompt + " [p]rev" end
             prompt = prompt + " [q]uit"
-            let input: string = io::read_line("  " + fmt::dim(prompt) + ": ")
+            let input: string = io::read_line("  " + colors::dim(prompt) + ": ")
             let cmd: string = string_lower(string_trim(input))
             if cmd == "n" || cmd == "" is
                 if page + 1 < total_pages is page = page + 1 writeln("") else is looping = false end
@@ -199,9 +198,9 @@ fn search_by_tag(query: string, rm: repo::RepoManager) -> error::HpmResult<bool>
     end
 
     writeln("")
-    writeln("  Install all: " + fmt::dim("hpm install @" + tag))
-    writeln("  Run " + fmt::dim("hpm info <package>") + " for details, " + fmt::dim("hpm install <package>") + " to install single package.")
-    return error::HpmResult::Ok(true)
+    writeln("  Install all: " + colors::dim("hpm install @" + tag))
+    writeln("  Run " + colors::dim("hpm info <package>") + " for details, " + colors::dim("hpm install <package>") + " to install single package.")
+    return hpm_error::HpmResult::Ok(true)
 end
 
 fn find_meta(results: [repo::PackageMeta], name: string) -> repo::PackageMeta is
@@ -214,7 +213,7 @@ fn find_meta(results: [repo::PackageMeta], name: string) -> repo::PackageMeta is
 end
 
 fn print_results_table(results: [repo::PackageMeta], start: int, end_idx: int) is
-    writeln("  " + pad(fmt::bold(colors::white("Package")), 22) + " " + pad(fmt::bold(colors::white("Version")), 12) + " " + pad(fmt::bold(colors::white("Description")), 32) + " " + fmt::bold(colors::white("Tags")))
+    writeln("  " + pad(colors::bold(colors::white("Package")), 22) + " " + pad(colors::bold(colors::white("Version")), 12) + " " + pad(colors::bold(colors::white("Description")), 32) + " " + colors::bold(colors::white("Tags")))
     writeln("  " + repeat("─", 80))
 
     let mut i: int = start
@@ -224,18 +223,18 @@ fn print_results_table(results: [repo::PackageMeta], start: int, end_idx: int) i
         let mut labeled: [string] = []
         let mut t: int = 0
         while t < array_len(meta.tags) is
-            labeled = array_push(labeled, fmt::dim("@" + meta.tags[t]))
+            labeled = array_push(labeled, colors::dim("@" + meta.tags[t]))
             t += 1
         end
-        writeln("  " + pad(colors::magenta(meta.name), 22) + " " + pad(fmt::red(meta.version), 12) + " " + pad(desc, 32) + " " + labeled.join(" "))
+        writeln("  " + pad(colors::magenta(meta.name), 22) + " " + pad(colors::red(meta.version), 12) + " " + pad(desc, 32) + " " + labeled.join(" "))
         i += 1
     end
 end
 
 fn print_hints() is
     writeln("")
-    writeln("  Run " + fmt::dim("hpm info <package>") + " for details, " + fmt::dim("hpm install <package>") + " to install.")
-    writeln("  Search by tag: " + fmt::dim("hpm search @<tag>"))
+    writeln("  Run " + colors::dim("hpm info <package>") + " for details, " + colors::dim("hpm install <package>") + " to install.")
+    writeln("  Search by tag: " + colors::dim("hpm search @<tag>"))
 end
 
 fn pad(s: string, width: int) -> string is
