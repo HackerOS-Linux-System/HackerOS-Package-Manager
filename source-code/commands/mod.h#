@@ -20,7 +20,7 @@ mod repair
 mod rollback
 mod create
 mod lock
-mod diff
+mod pkg_diff
 mod dev
 mod sync
 mod upgrade
