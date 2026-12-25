@@ -1,14 +1,14 @@
 using: 2027
 
-mod error
+get [bit::colors] from [*]
+mod hpm_error
 mod state
 mod repo
 mod paths
-mod colors
 mod utils
+mod entry_repo
 
 get [std::fs] from [*]
-get [std::fmt] from [*]
 get [std::env] from [*]
 get [std::time] from [*]
 
@@ -54,15 +54,15 @@ pub fn lock_has_entry(lf: LockFile, name: string) -> bool is
     return lock_entry_find(lf, name).name != ""
 end
 
-pub fn lock_file_load(path: string) -> error::HpmResult<LockFile> is
+pub fn lock_file_load(path: string) -> hpm_error::HpmResult<LockFile> is
     if !fs::exists(path) is
-        return error::HpmResult::Err(error::HpmError::Io(
-            "Lock file not found at " + path + ".\nRun " + fmt::dim("hpm lock generate") + " to generate one."))
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Io(
+            "Lock file not found at " + path + ".\nRun " + colors::dim("hpm lock generate") + " to generate one."))
     end
     let content: string = fs::read(path)
     let lines: [string] = string_split(content, "\n")
     if array_len(lines) < 2 || lines[0] != "HPM_LOCK_V1" is
-        return error::HpmResult::Err(error::HpmError::Manifest("Invalid lock file: bad header"))
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Manifest("Invalid lock file: bad header"))
     end
     let header: [string] = string_split(lines[1], us())
     let mut lf: LockFile = LockFile {
@@ -100,7 +100,7 @@ pub fn lock_file_load(path: string) -> error::HpmResult<LockFile> is
         end
         i += 1
     end
-    return error::HpmResult::Ok(lf)
+    return hpm_error::HpmResult::Ok(lf)
 end
 
 fn parse_int_or0(s: string) -> int is
@@ -109,7 +109,7 @@ fn parse_int_or0(s: string) -> int is
     return v?
 end
 
-pub fn lock_file_save(lf: LockFile, path: string) -> error::HpmResult<bool> is
+pub fn lock_file_save(lf: LockFile, path: string) -> hpm_error::HpmResult<bool> is
     let mut out: string = "HPM_LOCK_V1\n"
     out = out + to_string(lf.lock_version) + us() + to_string(lf.generated_at) + us() + lf.hpm_version + "\n"
     let mut i: int = 0
@@ -133,7 +133,7 @@ pub fn lock_file_save(lf: LockFile, path: string) -> error::HpmResult<bool> is
     let tmp: string = path + ".tmp"
     fs::write(tmp, out)
     fs::rename(tmp, path)
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
 fn dirname_of(p: string) -> string is
@@ -216,7 +216,7 @@ end
 
 ;; ── Komendy ──────────────────────────────────────────────────────────
 
-pub fn lock(args: [string]) -> error::HpmResult<bool> is
+pub fn lock(args: [string]) -> hpm_error::HpmResult<bool> is
     let subcmd: string = if array_len(args) > 0 then args[0] else "status"
     let project: string = if array_len(args) > 1 then args[1] else ""
 
@@ -224,27 +224,27 @@ pub fn lock(args: [string]) -> error::HpmResult<bool> is
     if subcmd == "check" || subcmd == "verify" is return cmd_check(project) end
     if subcmd == "status" is return cmd_status(project) end
     if subcmd == "diff" is return cmd_diff(project) end
-    if subcmd == "--help" || subcmd == "help" is is print_help() return error::HpmResult::Ok(true) end end
+    if subcmd == "--help" || subcmd == "help" is is print_help() return hpm_error::HpmResult::Ok(true) end end
 
-    writeln(fmt::red("✗") + " Unknown lock subcommand: " + subcmd)
+    writeln(colors::red("✗") + " Unknown lock subcommand: " + subcmd)
     print_help()
     exit(1)
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
-fn cmd_generate(project: string) -> error::HpmResult<bool> is
+fn cmd_generate(project: string) -> hpm_error::HpmResult<bool> is
     let lock_path: string = resolve_lock_path(project)
-    let s_r: error::HpmResult<state::State> = state::state_load()
+    let s_r: hpm_error::HpmResult<state::State> = state::state_load()
     match s_r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(s) => is
             if array_len(s.packages) == 0 is
                 writeln("→ No packages installed — lock file will be empty.")
             end
 
-            let rm_r: error::HpmResult<repo::RepoManager> = repo::repo_manager_load()
+            let rm_r: hpm_error::HpmResult<repo::RepoManager> = repo::repo_manager_load()
             match rm_r is
-                HpmResult::Err(e) => return error::HpmResult::Err(e)
+                HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
                 HpmResult::Ok(rm) => is
                     let mut lf: LockFile = lock_file_new()
                     writeln("→ Generating lock file...")
@@ -288,85 +288,85 @@ fn cmd_generate(project: string) -> error::HpmResult<bool> is
                                     checksum: info.checksum, dep_names: dep_names, dep_versions: dep_versions,
                                     manually_installed: info.manually_installed, installed_at: info.installed_at,
                                 })
-                                writeln("  ✔ " + colors::white(pkg_name) + "@" + fmt::red(current_ver))
+                                writeln("  ✔ " + colors::white(pkg_name) + "@" + colors::red(current_ver))
                             end
                         end
                         n += 1
                     end
 
-                    let save_r: error::HpmResult<bool> = lock_file_save(lf, lock_path)
-                    if error::is_err(save_r) is return save_r end
+                    let save_r: hpm_error::HpmResult<bool> = lock_file_save(lf, lock_path)
+                    if hpm_error::is_err(save_r) is return save_r end
 
                     writeln("")
-                    writeln(fmt::red("✔") + " Lock file written: " + colors::white(lock_path))
+                    writeln(colors::red("✔") + " Lock file written: " + colors::white(lock_path))
                     writeln("  " + to_string(array_len(lf.entries)) + " packages locked")
                     writeln("  Commit to version control to ensure reproducible installs.")
-                    return error::HpmResult::Ok(true)
+                    return hpm_error::HpmResult::Ok(true)
                 end
             end
         end
     end
 end
 
-fn cmd_check(project: string) -> error::HpmResult<bool> is
+fn cmd_check(project: string) -> hpm_error::HpmResult<bool> is
     let lock_path: string = resolve_lock_path(project)
-    let lf_r: error::HpmResult<LockFile> = lock_file_load(lock_path)
+    let lf_r: hpm_error::HpmResult<LockFile> = lock_file_load(lock_path)
     match lf_r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(lf) => is
-            let s_r: error::HpmResult<state::State> = state::state_load()
+            let s_r: hpm_error::HpmResult<state::State> = state::state_load()
             match s_r is
-                HpmResult::Err(e) => return error::HpmResult::Err(e)
+                HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
                 HpmResult::Ok(s) => is
                     writeln("→ Checking lock file consistency...")
-                    writeln("  Lock: " + fmt::dim(lock_path))
-                    writeln("  Generated: " + time::format(lf.generated_at, "%Y-%m-%d %H:%M") + " UTC by hpm " + fmt::dim(lf.hpm_version))
+                    writeln("  Lock: " + colors::dim(lock_path))
+                    writeln("  Generated: " + time::format(lf.generated_at, "%Y-%m-%d %H:%M") + " UTC by hpm " + colors::dim(lf.hpm_version))
                     writeln("")
 
                     let diffs: [string] = check_against_state(lf, s)
                     if array_len(diffs) == 0 is
-                        writeln(fmt::red("✔") + " Lock file matches installed packages. Reproducible install verified.")
-                        return error::HpmResult::Ok(true)
+                        writeln(colors::red("✔") + " Lock file matches installed packages. Reproducible install verified.")
+                        return hpm_error::HpmResult::Ok(true)
                     end
-                    writeln(fmt::red("✗") + " " + to_string(array_len(diffs)) + " discrepancy(ies) found:\n")
+                    writeln(colors::red("✗") + " " + to_string(array_len(diffs)) + " discrepancy(ies) found:\n")
                     let mut i: int = 0
                     while i < array_len(diffs) is
-                        writeln("  " + fmt::red("✗") + " " + diffs[i])
+                        writeln("  " + colors::red("✗") + " " + diffs[i])
                         i += 1
                     end
                     writeln("")
-                    writeln("  Run " + fmt::dim("hpm lock generate") + " to update lock, or " + fmt::dim("hpm lock restore") + " to restore.")
-                    return error::HpmResult::Err(error::HpmError::Manifest("Lock file check failed"))
+                    writeln("  Run " + colors::dim("hpm lock generate") + " to update lock, or " + colors::dim("hpm lock restore") + " to restore.")
+                    return hpm_error::HpmResult::Err(hpm_error::HpmError::Manifest("Lock file check failed"))
                 end
             end
         end
     end
 end
 
-fn cmd_status(project: string) -> error::HpmResult<bool> is
+fn cmd_status(project: string) -> hpm_error::HpmResult<bool> is
     let lock_path: string = resolve_lock_path(project)
     if !fs::exists(lock_path) is
         writeln("→ No lock file at " + lock_path)
-        writeln("  Run " + fmt::dim("hpm lock generate") + " to create one.")
-        return error::HpmResult::Ok(true)
+        writeln("  Run " + colors::dim("hpm lock generate") + " to create one.")
+        return hpm_error::HpmResult::Ok(true)
     end
-    let lf_r: error::HpmResult<LockFile> = lock_file_load(lock_path)
+    let lf_r: hpm_error::HpmResult<LockFile> = lock_file_load(lock_path)
     match lf_r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(lf) => is
-            let s_r: error::HpmResult<state::State> = state::state_load()
+            let s_r: hpm_error::HpmResult<state::State> = state::state_load()
             match s_r is
-                HpmResult::Err(e) => return error::HpmResult::Err(e)
+                HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
                 HpmResult::Ok(s) => is
                     let diffs: [string] = check_against_state(lf, s)
                     writeln("→ Lock file: " + colors::white(lock_path))
                     writeln("  Lock version : " + to_string(lf.lock_version))
-                    writeln("  hpm version  : " + fmt::dim(lf.hpm_version))
+                    writeln("  hpm version  : " + colors::dim(lf.hpm_version))
                     writeln("  Generated    : " + time::format(lf.generated_at, "%Y-%m-%d %H:%M") + " UTC")
                     writeln("  Packages     : " + to_string(array_len(lf.entries)))
                     writeln("")
                     if array_len(diffs) == 0 is
-                        writeln(fmt::red("✔") + " In sync with installed packages.")
+                        writeln(colors::red("✔") + " In sync with installed packages.")
                     else is
                         writeln("⚠ " + to_string(array_len(diffs)) + " discrepancy(ies):")
                         let mut i: int = 0
@@ -375,26 +375,26 @@ fn cmd_status(project: string) -> error::HpmResult<bool> is
                             i += 1
                         end
                     end
-                    return error::HpmResult::Ok(true)
+                    return hpm_error::HpmResult::Ok(true)
                 end
             end
         end
     end
 end
 
-fn cmd_diff(project: string) -> error::HpmResult<bool> is
+fn cmd_diff(project: string) -> hpm_error::HpmResult<bool> is
     let lock_path: string = resolve_lock_path(project)
-    let lf_r: error::HpmResult<LockFile> = lock_file_load(lock_path)
+    let lf_r: hpm_error::HpmResult<LockFile> = lock_file_load(lock_path)
     match lf_r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(lf) => is
-            let s_r: error::HpmResult<state::State> = state::state_load()
+            let s_r: hpm_error::HpmResult<state::State> = state::state_load()
             match s_r is
-                HpmResult::Err(e) => return error::HpmResult::Err(e)
+                HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
                 HpmResult::Ok(s) => is
                     let diffs: [string] = check_against_state(lf, s)
                     if array_len(diffs) == 0 is
-                        writeln(fmt::red("✔") + " No differences — lock matches state.")
+                        writeln(colors::red("✔") + " No differences — lock matches state.")
                     else is
                         writeln("→ Differences (lock ↔ state):\n")
                         let mut i: int = 0
@@ -407,7 +407,7 @@ fn cmd_diff(project: string) -> error::HpmResult<bool> is
                             i += 1
                         end
                     end
-                    return error::HpmResult::Ok(true)
+                    return hpm_error::HpmResult::Ok(true)
                 end
             end
         end
@@ -419,6 +419,10 @@ end
 fn get_git_commit(pkg_name: string, version: string) -> string is
     let repos_dir: string = env::temp_dir() + "/hpm/repos/" + pkg_name
     if !fs::exists(repos_dir) is return "unknown" end
+    if entry_repo::is_entry(repos_dir) is
+        let head: string = entry_repo::head_commit(repos_dir)
+        return if head == "" then "unknown" else head
+    end
 
     let out_file: string = env::temp_dir() + "/hpm-lock-commit-" + to_string(time::now_unix())
     ;; `<pkg>-v<ver>` / `<pkg>/v<ver>` to tagi pakietów-katalogów w monorepo —
@@ -449,20 +453,20 @@ fn shell_q(s: string) -> string is
 end
 
 fn print_help() is
-    writeln("\n" + fmt::bold(fmt::red("hpm lock")) + " — Reproducible install lock file\n")
-    writeln(fmt::bold("Usage:") + "  hpm lock " + fmt::dim("<subcommand>") + " [project_dir]\n")
-    writeln(colors::bold_underline("Subcommands:"))
-    writeln("  " + pad(fmt::red("generate"), 20) + " Generate/update hpm.lock from current installs")
-    writeln("  " + pad(fmt::red("check"), 20) + " Verify state matches lock file (exits 1 if not)")
-    writeln("  " + pad(fmt::red("status"), 20) + " Show lock file info and sync status")
-    writeln("  " + pad(fmt::red("diff"), 20) + " Show differences between lock and installed state")
+    writeln("\n" + colors::bold(colors::red("hpm lock")) + " — Reproducible install lock file\n")
+    writeln(colors::bold("Usage:") + "  hpm lock " + colors::dim("<subcommand>") + " [project_dir]\n")
+    writeln(colors::bold(colors::underline("Subcommands:")))
+    writeln("  " + pad(colors::red("generate"), 20) + " Generate/update hpm.lock from current installs")
+    writeln("  " + pad(colors::red("check"), 20) + " Verify state matches lock file (exits 1 if not)")
+    writeln("  " + pad(colors::red("status"), 20) + " Show lock file info and sync status")
+    writeln("  " + pad(colors::red("diff"), 20) + " Show differences between lock and installed state")
     writeln("")
-    writeln(colors::bold_underline("Files:"))
+    writeln(colors::bold(colors::underline("Files:")))
     writeln("  ./hpm.lock                Local lock (when info.hk present in CWD)")
     writeln("  /var/lib/hpm/system.lock  Global system lock")
     writeln("")
-    writeln(colors::bold_underline("CI usage:"))
-    writeln("  " + fmt::dim("hpm lock check  # exits 1 if state diverged from lock"))
+    writeln(colors::bold(colors::underline("CI usage:")))
+    writeln("  " + colors::dim("hpm lock check  # exits 1 if state diverged from lock"))
     writeln("")
 end
 
