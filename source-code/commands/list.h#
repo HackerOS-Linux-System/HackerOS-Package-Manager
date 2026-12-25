@@ -1,21 +1,20 @@
 using: 2027
 
-mod colors
-mod error
+get [bit::colors] from [*]
+mod hpm_error
 mod state
 mod paths
 mod repo
 
-get [std::fmt] from [*]
 
-pub fn list_installed() -> error::HpmResult<bool> is
-    let s_r: error::HpmResult<state::State> = state::state_load()
+pub fn list_installed() -> hpm_error::HpmResult<bool> is
+    let s_r: hpm_error::HpmResult<state::State> = state::state_load()
     match s_r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(s) => is
             if array_len(s.packages) == 0 is
                 writeln("→ No packages installed.")
-                return error::HpmResult::Ok(true)
+                return hpm_error::HpmResult::Ok(true)
             end
             writeln("→ Installed packages:")
             writeln("  Package              Version         Pinned   Tags")
@@ -40,7 +39,7 @@ pub fn list_installed() -> error::HpmResult<bool> is
                 while v < array_len(versions) is
                     let info: state::VersionInfo = versions[v]
                     let is_current: bool = info.version == current_ver
-                    let pinned: string = if info.pinned then fmt::red("✓") else fmt::red("✗")
+                    let pinned: string = if info.pinned then colors::red("✓") else colors::red("✗")
 
                     let mut tags_str: string = ""
                     if repo::has_cached_meta(pkg_name) is
@@ -56,14 +55,14 @@ pub fn list_installed() -> error::HpmResult<bool> is
 
                     let name_disp: string = if is_current then colors::magenta(pkg_name) else pkg_name
                     let ver_disp: string = if is_current then colors::white(info.version) else info.version
-                    let current_marker: string = if is_current then fmt::dim("(current)") else ""
+                    let current_marker: string = if is_current then colors::dim("(current)") else ""
 
-                    writeln("  " + pad(name_disp, 20) + " " + pad(ver_disp, 15) + " " + pad(pinned, 8) + " " + current_marker + " " + fmt::dim(tags_str))
+                    writeln("  " + pad(name_disp, 20) + " " + pad(ver_disp, 15) + " " + pad(pinned, 8) + " " + current_marker + " " + colors::dim(tags_str))
                     v += 1
                 end
                 n += 1
             end
-            return error::HpmResult::Ok(true)
+            return hpm_error::HpmResult::Ok(true)
         end
     end
 end
