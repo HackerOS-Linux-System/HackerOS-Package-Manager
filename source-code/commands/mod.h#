@@ -22,5 +22,4 @@ mod create
 mod lock
 mod pkg_diff
 mod dev
-mod sync
 mod upgrade
