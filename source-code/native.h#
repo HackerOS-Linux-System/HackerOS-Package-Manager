@@ -7,7 +7,7 @@ using: 2027
 ;;                        squashfuse, fusermount3). Bez nich pakiety zostają
 ;;                        nieskompresowane i działają normalnie.
 
-mod error
+mod hpm_error
 mod utils
 mod wren_host
 
@@ -110,33 +110,33 @@ end
 
 ;; ── archiwa ───────────────────────────────────────────────────────────
 
-pub fn archive_extract(archive: string, dest_dir: string, strip: int) -> error::HpmResult<bool> is
+pub fn archive_extract(archive: string, dest_dir: string, strip: int) -> hpm_error::HpmResult<bool> is
     let s: i32 = if strip < 0 then 0 else strip
     let msg: string = ar_extract(archive, dest_dir, s)
-    if msg != "" is return error::HpmResult::Err(error::HpmError::Io("archive: " + msg)) end
-    return error::HpmResult::Ok(true)
+    if msg != "" is return hpm_error::HpmResult::Err(hpm_error::HpmError::Io("archive: " + msg)) end
+    return hpm_error::HpmResult::Ok(true)
 end
 
 ;; ── squashfs (narzędzia opcjonalne) ──────────────────────────────────
 
-fn tool(cmd: string, args: [string]) -> error::HpmResult<bool> is
+fn tool(cmd: string, args: [string]) -> hpm_error::HpmResult<bool> is
     if !utils::command_exists(cmd) is
-        return error::HpmResult::Err(error::HpmError::Io("'" + cmd + "' is not installed (packages: squashfs-tools squashfuse fuse3)"))
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Io("'" + cmd + "' is not installed (packages: squashfs-tools squashfuse fuse3)"))
     end
-    let r: error::HpmResult<int> = utils::run_command(cmd, args)
+    let r: hpm_error::HpmResult<int> = utils::run_command(cmd, args)
     match r is
-        HpmResult::Err(e) => return error::HpmResult::Err(e)
+        HpmResult::Err(e) => return hpm_error::HpmResult::Err(e)
         HpmResult::Ok(code) => is
-            if code != 0 is return error::HpmResult::Err(error::HpmError::Io(cmd + " exited with code " + to_string(code))) end
-            return error::HpmResult::Ok(true)
+            if code != 0 is return hpm_error::HpmResult::Err(hpm_error::HpmError::Io(cmd + " exited with code " + to_string(code))) end
+            return hpm_error::HpmResult::Ok(true)
         end
     end
 end
 
-pub fn squash_pack(src_dir: string, out_image: string, comp: string, level: int) -> error::HpmResult<bool> is
+pub fn squash_pack(src_dir: string, out_image: string, comp: string, level: int) -> hpm_error::HpmResult<bool> is
     ;; bez unsquashfs nie byłoby jak odczytać obrazu bez FUSE — wtedy nie pakujemy
     if !utils::command_exists("unsquashfs") is
-        return error::HpmResult::Err(error::HpmError::Io("squashfs-tools not installed"))
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Io("squashfs-tools not installed"))
     end
     let mut args: [string] = [src_dir, out_image, "-noappend", "-no-progress", "-quiet", "-comp", comp]
     if level > 0 && comp != "xz" is
@@ -146,36 +146,36 @@ pub fn squash_pack(src_dir: string, out_image: string, comp: string, level: int)
     return tool("mksquashfs", args)
 end
 
-pub fn squash_extract(image: string, dest_dir: string) -> error::HpmResult<bool> is
+pub fn squash_extract(image: string, dest_dir: string) -> hpm_error::HpmResult<bool> is
     return tool("unsquashfs", ["-f", "-n", "-q", "-d", dest_dir, image])
 end
 
 pub fn squash_probe(image: string) -> bool is
-    let r: error::HpmResult<bool> = tool("unsquashfs", ["-s", "-q", image])
-    return !error::is_err(r)
+    let r: hpm_error::HpmResult<bool> = tool("unsquashfs", ["-s", "-q", image])
+    return !hpm_error::is_err(r)
 end
 
-pub fn squash_mount(image: string, mountpoint: string, pidfile: string) -> error::HpmResult<bool> is
+pub fn squash_mount(image: string, mountpoint: string, pidfile: string) -> hpm_error::HpmResult<bool> is
     return tool("squashfuse", [image, mountpoint])
 end
 
 pub fn squash_is_mounted(mountpoint: string) -> bool is
-    let r: error::HpmResult<bool> = tool("mountpoint", ["-q", mountpoint])
-    return !error::is_err(r)
+    let r: hpm_error::HpmResult<bool> = tool("mountpoint", ["-q", mountpoint])
+    return !hpm_error::is_err(r)
 end
 
-pub fn squash_unmount(mountpoint: string, pidfile: string) -> error::HpmResult<bool> is
+pub fn squash_unmount(mountpoint: string, pidfile: string) -> hpm_error::HpmResult<bool> is
     return tool("fusermount3", ["-u", mountpoint])
 end
 
 ;; ── hooki Wren ───────────────────────────────────────────────────────
 
-pub fn wren_check(script_path: string) -> error::HpmResult<bool> is
+pub fn wren_check(script_path: string) -> hpm_error::HpmResult<bool> is
     let rc: int = wren_host::check(script_path)
     if rc != 0 is
-        return error::HpmResult::Err(error::HpmError::Sandbox("Wren compile error in " + script_path + " (details above)"))
+        return hpm_error::HpmResult::Err(hpm_error::HpmError::Sandbox("Wren compile error in " + script_path + " (details above)"))
     end
-    return error::HpmResult::Ok(true)
+    return hpm_error::HpmResult::Ok(true)
 end
 
 ;; Tylko w procesie potomnym, PO nałożeniu piaskownicy.
