@@ -32,7 +32,7 @@ fn system_critical_bins() -> [string] is
         "tar", "gzip", "bzip2", "xz", "zstd", "zip", "unzip", "mount", "umount", "sudo", "su",
         "passwd", "id", "whoami", "ps", "kill", "killall", "top", "htop",
         "ip", "ifconfig", "ping", "curl", "wget", "ssh", "scp",
-        "apt", "dpkg", "apt-get", "apt-cache", "systemctl", "journalctl",
+        "apt", "dpkg", "apt-get", "apt-cache", "dnf", "rpm", "rpm-ostree", "bootc", "systemctl", "journalctl",
         "python", "python3", "perl", "ruby", "node", "npm",
         "git", "make", "gcc", "cc", "g++", "clang", "env", "which", "whereis", "type",
         "hostname", "uname", "df", "du", "useradd", "userdel", "groupadd", "usermod", "crontab"]
@@ -834,8 +834,8 @@ fn finish_install(pkg_name: string, selected_version_in: string, src_dir: string
         if !contains_str(build_deb, build_cfg.build_deps[bd]) is build_deb = array_push(build_deb, build_cfg.build_deps[bd]) end
         bd += 1
     end
-    if array_len(build_deb) > 0 is
-        let ensure_r: hpm_error::HpmResult<bool> = utils::ensure_deb_packages(build_deb)
+    if array_len(build_deb) > 0 || array_len(m.build.rpm_deps) > 0 is
+        let ensure_r: hpm_error::HpmResult<bool> = utils::ensure_system_packages(build_deb, m.build.rpm_deps)
         if hpm_error::is_err(ensure_r) is match ensure_r is HpmResult::Err(e) => return hpm_error::HpmResult::Err(e) HpmResult::Ok(_) => is end end end
     end
 
@@ -907,7 +907,7 @@ fn finish_install(pkg_name: string, selected_version_in: string, src_dir: string
         if !contains_str(runtime_deb, build_cfg.runtime_deps[rd]) is runtime_deb = array_push(runtime_deb, build_cfg.runtime_deps[rd]) end
         rd += 1
     end
-    if array_len(runtime_deb) > 0 is utils::ensure_deb_packages(runtime_deb) end
+    if array_len(runtime_deb) > 0 || array_len(m.runtime.rpm_deps) > 0 is utils::ensure_system_packages(runtime_deb, m.runtime.rpm_deps) end
 
     ;; Wrappery
     let hpm_exe: string = which_hpm_for_wrappers()
